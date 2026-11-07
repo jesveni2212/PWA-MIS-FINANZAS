@@ -51,10 +51,62 @@ describe("AccountForm", () => {
     expect(screen.getByLabelText("Saldo inicial")).toHaveValue("500.000");
     fireEvent.submit(screen.getByRole("button", { name: "Crear cuenta" }).closest("form")!);
 
-    expect(await screen.findByText("Cuenta creada.")).toBeInTheDocument();
+    expect(await screen.findByText("Efectivo creado.")).toBeInTheDocument();
     expect(eq).toHaveBeenCalledWith("kind", "personal");
     expect(insert).toHaveBeenCalledWith(expect.objectContaining({
-      space_id: "personal-1", name: "Efectivo", account_type: "cash", institution: "Ueno", initial_balance: 500000, opening_debt: 0,
+      space_id: "personal-1", name: "Efectivo", account_type: "cash", institution: "Efectivo", initial_balance: 500000, opening_debt: 0,
     }));
+  });
+  function mockClient(result: { error: unknown }) {
+    const insert = vi.fn().mockResolvedValue(result);
+    const eqUpdate = vi.fn().mockResolvedValue(result);
+    const update = vi.fn().mockReturnValue({ eq: eqUpdate });
+    const maybeSingle = vi.fn().mockResolvedValue({ data: { id: "personal-1" }, error: null });
+    const select = vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ maybeSingle }) });
+    mockedCreateClient.mockReturnValue({ from: vi.fn((table: string) => table === "financial_spaces" ? { select } : { insert, update }) } as never);
+    return { insert, update, eqUpdate };
+  }
+
+  it("explains duplicates instead of the generic error", async () => {
+    mockClient({ error: { code: "23505" } });
+    render(<AccountForm />);
+    fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Caja" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Crear cuenta" }).closest("form")!);
+    expect(await screen.findByText(/Ya existe una cuenta con esos datos/)).toBeInTheDocument();
+  });
+
+  it("creates a card with number, cycle days and a card-specific message", async () => {
+    const { insert } = mockClient({ error: null });
+    render(<AccountForm />);
+    fireEvent.click(screen.getByRole("radio", { name: "Tarjeta de crédito" }));
+    fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Visa" } });
+    fireEvent.change(screen.getByLabelText(/Número de tarjeta/), { target: { value: "4321" } });
+    fireEvent.change(screen.getByLabelText(/Día de cierre/), { target: { value: "20" } });
+    fireEvent.change(screen.getByLabelText(/Día de vencimiento/), { target: { value: "5" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Crear tarjeta" }).closest("form")!);
+    expect(await screen.findByText("Tarjeta creada.")).toBeInTheDocument();
+    expect(insert).toHaveBeenCalledWith(expect.objectContaining({ account_type: "credit_card", account_number: "4321", statement_closing_day: 20, payment_due_day: 5 }));
+  });
+
+  it("requires closing and due day together", async () => {
+    mockClient({ error: null });
+    render(<AccountForm />);
+    fireEvent.click(screen.getByRole("radio", { name: "Tarjeta de crédito" }));
+    fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Visa" } });
+    fireEvent.change(screen.getByLabelText(/Día de cierre/), { target: { value: "20" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Crear tarjeta" }).closest("form")!);
+    expect(await screen.findByText(/día de cierre y el de vencimiento/)).toBeInTheDocument();
+  });
+
+  it("edits an existing account without touching its balance", async () => {
+    const { update, eqUpdate } = mockClient({ error: null });
+    const account = { id: "a1", spaceId: "s", accountType: "bank" as const, institution: "Ueno", name: "Caja", currency: "PYG", currentBalance: 10 };
+    render(<AccountForm account={account} />);
+    fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Caja chica" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Guardar cambios" }).closest("form")!);
+    expect(await screen.findByText("Cambios guardados.")).toBeInTheDocument();
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ name: "Caja chica", institution: "Ueno" }));
+    expect(update.mock.calls[0][0]).not.toHaveProperty("initial_balance");
+    expect(eqUpdate).toHaveBeenCalledWith("id", "a1");
   });
 });

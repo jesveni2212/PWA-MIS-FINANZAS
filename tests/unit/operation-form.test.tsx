@@ -79,11 +79,11 @@ describe("OperationForm", () => {
     recordTransaction.mockResolvedValue(undefined);
     render(<OperationForm accounts={accounts} initialOperationType="card_purchase" />);
     fireEvent.change(screen.getByLabelText("Tarjeta de crédito"), { target: { value: "credit-1" } });
-    fireEvent.change(screen.getByLabelText("Importe"), { target: { value: "150000,25" } });
+    fireEvent.change(screen.getByLabelText("Importe"), { target: { value: "150000" } });
     fireEvent.change(screen.getByLabelText("Categoría"), { target: { value: "  Comida " } });
     fireEvent.submit(screen.getByRole("button", { name: "Guardar operación" }).closest("form")!);
     await waitFor(() => expect(recordTransaction).toHaveBeenCalledTimes(1));
-    expect(recordTransaction).toHaveBeenCalledWith(expect.objectContaining({ operationType: "card_purchase", amount: 150000.25, category: "Comida" }), accounts);
+    expect(recordTransaction).toHaveBeenCalledWith(expect.objectContaining({ operationType: "card_purchase", amount: 150000, category: "Comida" }), accounts);
     expect(screen.queryByText(/reintegro estimado/i)).not.toBeInTheDocument();
   });
 

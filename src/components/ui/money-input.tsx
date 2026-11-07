@@ -4,6 +4,8 @@ import { useEffect, useRef, type ChangeEvent, type FocusEvent, type InputHTMLAtt
 import { formatMoneyInput, parseMoneyInput } from "@/lib/finance/money";
 
 type MoneyInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "value" | "onChange" | "onBlur"> & {
+  /** Max fraction digits; 0 treats every separator as thousands grouping (PYG). */
+  decimals?: number;
   value: string;
   onChange: (value: string) => void;
   onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
@@ -15,8 +17,8 @@ type CaretSnapshot = {
   hasDecimal: boolean;
 };
 
-function getCaretSnapshot(value: string, position: number): CaretSnapshot {
-  const canonicalPrefix = parseMoneyInput(value.slice(0, position));
+function getCaretSnapshot(value: string, position: number, decimals?: number): CaretSnapshot {
+  const canonicalPrefix = parseMoneyInput(value.slice(0, position), decimals);
   const unsigned = canonicalPrefix.replace(/^-/, "");
   const separatorIndex = unsigned.indexOf(".");
 
@@ -48,7 +50,7 @@ function restoreCaretPosition(value: string, snapshot: CaretSnapshot): number {
   return value.length;
 }
 
-export function MoneyInput({ value, onChange, onBlur, inputMode, ...props }: MoneyInputProps) {
+export function MoneyInput({ value, onChange, onBlur, inputMode, decimals, ...props }: MoneyInputProps) {
   const displayValue = formatMoneyInput(value);
   const inputRef = useRef<HTMLInputElement>(null);
   const pendingCaret = useRef<CaretSnapshot | null>(null);
@@ -66,13 +68,13 @@ export function MoneyInput({ value, onChange, onBlur, inputMode, ...props }: Mon
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
     const rawValue = event.target.value;
     const caretPosition = event.target.selectionStart ?? rawValue.length;
-    pendingCaret.current = getCaretSnapshot(rawValue, caretPosition);
-    const canonicalValue = parseMoneyInput(rawValue);
+    pendingCaret.current = getCaretSnapshot(rawValue, caretPosition, decimals);
+    const canonicalValue = parseMoneyInput(rawValue, decimals);
     onChange(canonicalValue);
   }
 
   function handleBlur(event: FocusEvent<HTMLInputElement>) {
-    const canonicalValue = parseMoneyInput(event.currentTarget.value);
+    const canonicalValue = parseMoneyInput(event.currentTarget.value, decimals);
     if (canonicalValue !== value) onChange(canonicalValue);
     onBlur?.(event);
   }

@@ -20,7 +20,7 @@ function normalizeCanonicalValue(value: string): string {
 }
 
 /** Converts the localized text entered by a user to a decimal string. */
-export function parseMoneyInput(value: string): string {
+export function parseMoneyInput(value: string, decimals?: number): string {
   const trimmed = value.trim();
   if (!trimmed) return "";
 
@@ -28,11 +28,20 @@ export function parseMoneyInput(value: string): string {
   const body = trimmed.replace(/^[+-]/, "").replace(/[^\d.,]/g, "");
   if (!body || !/\d/.test(body)) return "";
 
-  if (body.includes(",")) {
+  // Currencies without minor units (PYG): every separator is thousands grouping.
+  if (decimals === 0) return `${sign}${normalizeInteger(body)}`;
+
+  const commaCount = body.split(",").length - 1;
+  if (commaCount > 1) {
+    // Several commas can only be thousands grouping (1,000,000).
+    return parseMoneyInput(`${sign}${body.replace(/,/g, "")}`, decimals);
+  }
+
+  if (commaCount === 1) {
     const separatorIndex = body.lastIndexOf(",");
     const integer = normalizeInteger(body.slice(0, separatorIndex));
     const fraction = body.slice(separatorIndex + 1).replace(/\D/g, "");
-    return `${sign}${integer}.${fraction}`;
+    return `${sign}${integer}.${decimals === undefined ? fraction : fraction.slice(0, decimals)}`;
   }
 
   const dotParts = body.split(".");

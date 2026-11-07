@@ -24,6 +24,11 @@ export type PersonalAccount = {
   name: string;
   currency: string;
   currentBalance: number;
+  accountNumber?: string | null;
+  creditLimit?: number | null;
+  closingDay?: number | null;
+  dueDay?: number | null;
+  paymentAccountId?: string | null;
 };
 
 export type PersonalTransaction = {

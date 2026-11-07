@@ -35,7 +35,12 @@ export function CreateGroupForm({ onCreated }: CreateGroupFormProps) {
 
     if (error || !data) {
       setStatus("error");
-      setMessage("No pudimos crear el grupo. Volvé a iniciar sesión e intentá de nuevo.");
+      const expired = error?.code === "42501" || error?.code === "PGRST301" || error?.message?.includes("JWT") || error?.message?.includes("authentication");
+      setMessage(expired
+        ? "Tu sesión venció. Volvé a iniciar sesión e intentá de nuevo."
+        : members.length > 0
+          ? "No pudimos crear el grupo con las personas seleccionadas. Probá crearlo sin integrantes y sumalos con una invitación."
+          : "No pudimos crear el grupo. Intentá de nuevo en unos minutos.");
       return;
     }
 

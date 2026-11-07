@@ -12,7 +12,7 @@ import type { OperationType, PersonalLedger } from "@/lib/finance/types";
 
 const operationTypes: OperationType[] = ["income", "expense", "card_purchase", "transfer", "card_payment"];
 
-export default async function MovimientosPage({ searchParams }: { searchParams: Promise<{ tipo?: string | string[] }> }) {
+export default async function MovimientosPage({ searchParams }: { searchParams: Promise<{ tipo?: string | string[]; cuenta?: string | string[] }> }) {
   const session = await getServerSessionData();
   if (!session) redirect("/acceso");
 
@@ -24,7 +24,7 @@ export default async function MovimientosPage({ searchParams }: { searchParams: 
   ]);
   const initialLedger: PersonalLedger = ledgerResult.status === "fulfilled" ? ledgerResult.value : { accounts: [], transactions: [] };
   const initialLedgerUpdatedAt = ledgerResult.status === "fulfilled" ? new Date().toISOString() : null;
-  const tipo = (await searchParams).tipo;
+  const { tipo, cuenta } = await searchParams;
   const initialOperationType = typeof tipo === "string" && operationTypes.includes(tipo as OperationType) ? tipo as OperationType : undefined;
 
   return (
@@ -41,7 +41,7 @@ export default async function MovimientosPage({ searchParams }: { searchParams: 
             <p className="mt-5 max-w-xl text-base leading-7 text-muted sm:text-lg">
               Registrá ingresos y gastos para mantener cada espacio en orden.
             </p>
-            <div className="mt-10"><MovementsContent initialOperationType={initialOperationType} /></div>
+            <div className="mt-10"><MovementsContent initialAccountId={typeof cuenta === "string" ? cuenta : undefined} initialOperationType={initialOperationType} /></div>
           </section>
         </PersonalBenefitsProvider>
       </AppShell>

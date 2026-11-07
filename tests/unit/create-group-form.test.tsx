@@ -73,7 +73,7 @@ describe("CreateGroupForm", () => {
     fireEvent.change(nameInput, { target: { value: "Casa" } });
     fireEvent.submit(screen.getByRole("button", { name: "Crear grupo" }).closest("form")!);
 
-    expect(await screen.findByText("No pudimos crear el grupo. Volvé a iniciar sesión e intentá de nuevo.")).toBeInTheDocument();
+    expect(await screen.findByText("Tu sesión venció. Volvé a iniciar sesión e intentá de nuevo.")).toBeInTheDocument();
     expect(nameInput).toHaveValue("Casa");
   });
 });

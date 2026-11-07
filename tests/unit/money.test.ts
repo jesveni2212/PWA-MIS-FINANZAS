@@ -22,3 +22,18 @@ describe("money input formatting", () => {
     expect(formatMoneyInput("")).toBe("");
   });
 });
+
+describe("parseMoneyInput grouping", () => {
+  it("treats repeated commas as thousands grouping", () => {
+    expect(parseMoneyInput("1,000,000")).toBe("1000000");
+  });
+
+  it("ignores every separator for currencies without decimals", () => {
+    expect(parseMoneyInput("1.000,000", 0)).toBe("1000000");
+    expect(parseMoneyInput("2,500", 0)).toBe("2500");
+  });
+
+  it("caps fraction digits to the requested decimals", () => {
+    expect(parseMoneyInput("10,556", 2)).toBe("10.55");
+  });
+});

@@ -14,6 +14,8 @@ const accounts: PersonalAccount[] = [
   { id: "usd-1", spaceId: "personal-1", accountType: "bank", institution: "GNB", name: "Dólares", currency: "USD", currentBalance: 100 },
 ];
 
+const emptyAccountExtras = { accountNumber: null, creditLimit: null, closingDay: null, dueDay: null, paymentAccountId: null };
+
 describe("personal ledger helpers", () => {
   beforeEach(() => {
     mockedCreateClient.mockReset();
@@ -34,7 +36,7 @@ describe("personal ledger helpers", () => {
       accounts: [{ id: "cash-1", space_id: "personal-1", account_type: "cash", institution: "Otro", name: "Efectivo", currency: "PYG", current_balance: "150000" }],
       transactions: [{ id: "transaction-1", operation_type: "expense", source_account_id: "cash-1", destination_account_id: null, amount: "8500", occurred_on: "2026-09-01", category: null, note: null, merchant: null }],
     })).toEqual({
-      accounts: [accounts[0]],
+      accounts: [{ ...accounts[0], ...emptyAccountExtras }],
       transactions: [{ id: "transaction-1", operationType: "expense", sourceAccountId: "cash-1", destinationAccountId: null, amount: 8500, currency: "PYG", occurredOn: "2026-09-01", category: null, note: null, merchant: null, items: [] }],
     });
   });
@@ -63,7 +65,7 @@ describe("personal ledger helpers", () => {
     mockedCreateClient.mockReturnValue({ rpc } as never);
 
     await expect(loadPersonalLedger()).resolves.toEqual({
-      accounts: [accounts[0]],
+      accounts: [{ ...accounts[0], ...emptyAccountExtras }],
       transactions: [{ id: "transaction-1", operationType: "expense", sourceAccountId: "cash-1", destinationAccountId: null, amount: 8500, currency: "PYG", occurredOn: "2026-09-01", category: "Comida", note: null, merchant: "Biggie", items: [{ id: "item-1", transactionId: "transaction-1", description: "Leche", quantity: 2, unitPrice: 4250 }] }],
     });
     expect(rpc).toHaveBeenCalledWith("get_personal_ledger", { p_limit: 200 });

@@ -38,6 +38,14 @@ function numberValue(value: unknown): number {
   return number;
 }
 
+function optionalNumber(value: unknown): number | null {
+  return value === null || value === undefined ? null : numberValue(value);
+}
+
+function optionalText(value: unknown): string | null {
+  return value === null || value === undefined ? null : requiredText(value);
+}
+
 function nullableId(value: unknown): string | null {
   return nullableText(value);
 }
@@ -73,6 +81,11 @@ export function parsePersonalLedgerPayload(payload: unknown): PersonalLedger {
         name: requiredText(value.name),
         currency: requiredText(value.currency),
         currentBalance: numberValue(value.current_balance),
+        accountNumber: optionalText(value.account_number),
+        creditLimit: optionalNumber(value.credit_limit),
+        closingDay: optionalNumber(value.statement_closing_day),
+        dueDay: optionalNumber(value.payment_due_day),
+        paymentAccountId: optionalText(value.payment_account_id),
       };
     });
     const currencyByAccountId = new Map(accounts.map((account) => [account.id, account.currency]));

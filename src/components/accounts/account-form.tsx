@@ -2,29 +2,55 @@
 
 import { type FormEvent, useEffect, useState } from "react";
 import { PARAGUAYAN_INSTITUTIONS } from "@/lib/finance/institutions";
-import type { AccountType } from "@/lib/finance/types";
+import type { AccountType, PersonalAccount } from "@/lib/finance/types";
 import { MoneyInput } from "@/components/ui/money-input";
 import { createClient } from "@/lib/supabase/client";
 
-type AccountFormProps = { onCreated?: () => void | Promise<void> };
+type AccountFormProps = {
+  /** Existing account to edit; omit to create a new one. */
+  account?: PersonalAccount;
+  /** Accounts offered as the payment source of a credit card. */
+  accounts?: PersonalAccount[];
+  onCreated?: () => void | Promise<void>;
+  onCancel?: () => void;
+};
 
 const accountKinds: { value: AccountType; label: string }[] = [
   { value: "cash", label: "Efectivo" },
   { value: "bank", label: "Cuenta disponible" },
   { value: "credit_card", label: "Tarjeta de crédito" },
 ];
+const createdMessages: Record<AccountType, string> = { cash: "Efectivo creado.", bank: "Cuenta creada.", credit_card: "Tarjeta creada." };
+const updatedMessage = "Cambios guardados.";
+const dayOptions = Array.from({ length: 31 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>);
+const inputClass = "rounded-xl border border-border bg-background px-4 py-3";
 
-export function AccountForm({ onCreated }: AccountFormProps) {
-  const [accountType, setAccountType] = useState<AccountType>("cash");
-  const [institution, setInstitution] = useState("Ueno");
-  const [otherInstitution, setOtherInstitution] = useState("");
-  const [name, setName] = useState("");
-  const [currency, setCurrency] = useState<"PYG" | "USD">("PYG");
+function institutionDefaults(account?: PersonalAccount) {
+  const known = account && (PARAGUAYAN_INSTITUTIONS as readonly string[]).includes(account.institution);
+  return { institution: !account ? "Ueno" : known ? account.institution : "Otro", other: account && !known ? account.institution : "" };
+}
+
+export function AccountForm({ account, accounts = [], onCreated, onCancel }: AccountFormProps) {
+  const editing = Boolean(account);
+  const initialInstitution = institutionDefaults(account);
+  const [accountType, setAccountType] = useState<AccountType>(account?.accountType ?? "cash");
+  const [institution, setInstitution] = useState(initialInstitution.institution);
+  const [otherInstitution, setOtherInstitution] = useState(initialInstitution.other);
+  const [name, setName] = useState(account?.name ?? "");
+  const [accountNumber, setAccountNumber] = useState(account?.accountNumber ?? "");
+  const [currency, setCurrency] = useState<"PYG" | "USD">(account?.currency === "USD" ? "USD" : "PYG");
   const [openingValue, setOpeningValue] = useState("0");
+  const [creditLimit, setCreditLimit] = useState(account?.creditLimit ? String(account.creditLimit) : "");
+  const [closingDay, setClosingDay] = useState(account?.closingDay ? String(account.closingDay) : "");
+  const [dueDay, setDueDay] = useState(account?.dueDay ? String(account.dueDay) : "");
+  const [paymentAccountId, setPaymentAccountId] = useState(account?.paymentAccountId ?? "");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [isOnline, setIsOnline] = useState(() => typeof navigator === "undefined" || navigator.onLine !== false);
   const isCreditCard = accountType === "credit_card";
+  const isCash = accountType === "cash";
+  const decimals = currency === "PYG" ? 0 : 2;
+  const paymentChoices = accounts.filter((candidate) => candidate.accountType === "bank" && candidate.currency === currency);
 
   useEffect(() => {
     const updateOnlineState = () => setIsOnline(navigator.onLine !== false);
@@ -40,61 +66,106 @@ export function AccountForm({ onCreated }: AccountFormProps) {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!isOnline) {
-      setMessage("Necesitás conexión para crear una cuenta");
+      setMessage(editing ? "Necesitás conexión para guardar los cambios" : "Necesitás conexión para crear una cuenta");
       return;
     }
     const normalizedName = name.trim();
-    const normalizedInstitution = (institution === "Otro" ? otherInstitution : institution).trim();
+    const normalizedInstitution = (isCash ? "Efectivo" : institution === "Otro" ? otherInstitution : institution).trim();
     const numericOpeningValue = Number(openingValue);
-    if (!normalizedName || !normalizedInstitution || !Number.isFinite(numericOpeningValue) || numericOpeningValue < 0) {
+    const numericLimit = creditLimit ? Number(creditLimit) : null;
+    const closing = closingDay ? Number(closingDay) : null;
+    const due = dueDay ? Number(dueDay) : null;
+    if (!normalizedName || !normalizedInstitution || !Number.isFinite(numericOpeningValue) || numericOpeningValue < 0 || (numericLimit !== null && !Number.isFinite(numericLimit))) {
       setMessage("Completá el nombre, entidad y valor inicial con datos válidos.");
+      return;
+    }
+    if (isCreditCard && (closing === null) !== (due === null)) {
+      setMessage("Completá el día de cierre y el de vencimiento, o dejá ambos vacíos.");
       return;
     }
 
     setSaving(true);
     setMessage("");
     const client = createClient();
-    const { data: personalSpace, error: spaceError } = await client.from("financial_spaces").select("id").eq("kind", "personal").maybeSingle();
-    if (spaceError || !personalSpace) {
-      setSaving(false);
-      setMessage("No encontramos tu espacio personal. Volvé a intentar.");
-      return;
-    }
-
-    const { error } = await client.from("accounts").insert({
-      space_id: personalSpace.id,
-      account_type: accountType,
+    const details = {
       institution: normalizedInstitution,
       name: normalizedName,
-      currency,
-      initial_balance: isCreditCard ? 0 : numericOpeningValue,
-      opening_debt: isCreditCard ? numericOpeningValue : 0,
-    });
+      account_number: accountNumber.trim() || null,
+      ...(isCreditCard ? { credit_limit: numericLimit, statement_closing_day: closing, payment_due_day: due, payment_account_id: paymentAccountId || null } : {}),
+    };
+
+    let error;
+    if (account) {
+      ({ error } = await client.from("accounts").update({
+        ...details,
+        // Only touch the opening value when the user typed a new one.
+        ...(openingValue !== "0" ? (isCreditCard ? { opening_debt: numericOpeningValue } : { initial_balance: numericOpeningValue }) : {}),
+        updated_at: new Date().toISOString(),
+      }).eq("id", account.id));
+    } else {
+      const { data: personalSpace, error: spaceError } = await client.from("financial_spaces").select("id").eq("kind", "personal").maybeSingle();
+      if (spaceError || !personalSpace) {
+        setSaving(false);
+        setMessage("No encontramos tu espacio personal. Volvé a intentar.");
+        return;
+      }
+      ({ error } = await client.from("accounts").insert({
+        space_id: personalSpace.id,
+        account_type: accountType,
+        currency,
+        ...details,
+        initial_balance: isCreditCard ? 0 : numericOpeningValue,
+        opening_debt: isCreditCard ? numericOpeningValue : 0,
+      }));
+    }
     setSaving(false);
     if (error) {
-      setMessage("No pudimos crear la cuenta. Revisá los datos e intentá de nuevo.");
+      setMessage(error.code === "23505"
+        ? "Ya existe una cuenta con esos datos. Cambiá el nombre, la entidad o el número."
+        : editing ? "No pudimos guardar los cambios. Revisá los datos e intentá de nuevo." : "No pudimos crear la cuenta. Revisá los datos e intentá de nuevo.");
       return;
     }
 
-    setName("");
-    setOtherInstitution("");
-    setOpeningValue("0");
+    if (!editing) {
+      setName("");
+      setOtherInstitution("");
+      setAccountNumber("");
+      setCreditLimit("");
+      setClosingDay("");
+      setDueDay("");
+      setPaymentAccountId("");
+      setOpeningValue("0");
+    }
     await onCreated?.();
-    setMessage("Cuenta creada.");
+    setMessage(editing ? updatedMessage : createdMessages[accountType]);
   }
 
+  const succeeded = message === updatedMessage || Object.values(createdMessages).includes(message);
+  const openingLabel = isCreditCard ? (editing ? "Nueva deuda inicial" : "Deuda inicial") : (editing ? "Nuevo saldo inicial" : "Saldo inicial");
+
   return <form className="grid gap-5 rounded-2xl border border-border bg-panel p-5 sm:p-6" onSubmit={handleSubmit}>
-    <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-signal">Nueva cuenta</p><h2 className="mt-2 font-serif text-2xl font-semibold">Dónde guardás o debés dinero</h2></div>
-    <fieldset className="grid gap-3"><legend className="text-sm font-semibold">Tipo de cuenta</legend><div className="grid gap-2 sm:grid-cols-3">{accountKinds.map((kind) => <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-border px-3 py-3 text-sm font-semibold has-[:checked]:border-signal has-[:checked]:bg-brand-soft" key={kind.value}><input checked={accountType === kind.value} name="account-type" onChange={() => setAccountType(kind.value)} type="radio" value={kind.value} />{kind.label}</label>)}</div></fieldset>
+    <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-signal">{editing ? "Editar" : "Nueva cuenta"}</p><h2 className="mt-2 font-serif text-2xl font-semibold">{editing ? account?.name : "Dónde guardás o debés dinero"}</h2></div>
+    {editing ? null : <fieldset className="grid gap-3"><legend className="text-sm font-semibold">Tipo de cuenta</legend><div className="grid gap-2 sm:grid-cols-3">{accountKinds.map((kind) => <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-border px-3 py-3 text-sm font-semibold has-[:checked]:border-signal has-[:checked]:bg-brand-soft" key={kind.value}><input checked={accountType === kind.value} name="account-type" onChange={() => setAccountType(kind.value)} type="radio" value={kind.value} />{kind.label}</label>)}</div></fieldset>}
     <div className="grid gap-4 sm:grid-cols-2">
-      <label className="grid gap-2 text-sm font-semibold" htmlFor="account-name">Nombre<input className="rounded-xl border border-border bg-background px-4 py-3" id="account-name" onChange={(event) => setName(event.target.value)} placeholder={isCreditCard ? "Ej.: Visa" : "Ej.: Efectivo"} required value={name} /></label>
-      <label className="grid gap-2 text-sm font-semibold" htmlFor="account-institution">Entidad<select className="rounded-xl border border-border bg-background px-4 py-3" id="account-institution" onChange={(event) => setInstitution(event.target.value)} value={institution}>{PARAGUAYAN_INSTITUTIONS.map((item) => <option key={item} value={item}>{item}</option>)}<option value="Otro">Otro</option></select></label>
-      {institution === "Otro" ? <label className="grid gap-2 text-sm font-semibold sm:col-span-2" htmlFor="account-other-institution">Nombre de otra entidad<input className="rounded-xl border border-border bg-background px-4 py-3" id="account-other-institution" onChange={(event) => setOtherInstitution(event.target.value)} placeholder="Ej.: Cooperativa local" required value={otherInstitution} /></label> : null}
-      <label className="grid gap-2 text-sm font-semibold" htmlFor="account-currency">Moneda<select className="rounded-xl border border-border bg-background px-4 py-3" id="account-currency" onChange={(event) => setCurrency(event.target.value as "PYG" | "USD")} value={currency}><option value="PYG">Guaraníes (PYG)</option><option value="USD">Dólares (USD)</option></select></label>
-      <label className="grid gap-2 text-sm font-semibold" htmlFor="account-opening-value">{isCreditCard ? "Deuda inicial" : "Saldo inicial"}<MoneyInput className="rounded-xl border border-border bg-background px-4 py-3" id="account-opening-value" min="0" onChange={setOpeningValue} step="0.01" value={openingValue} /></label>
+      <label className="grid gap-2 text-sm font-semibold" htmlFor="account-name">Nombre<input className={inputClass} id="account-name" onChange={(event) => setName(event.target.value)} placeholder={isCreditCard ? "Ej.: Visa" : "Ej.: Efectivo"} required value={name} /></label>
+      {isCash ? null : <label className="grid gap-2 text-sm font-semibold" htmlFor="account-institution">Entidad<select className={inputClass} id="account-institution" onChange={(event) => setInstitution(event.target.value)} value={institution}>{PARAGUAYAN_INSTITUTIONS.map((item) => <option key={item} value={item}>{item}</option>)}<option value="Otro">Otro</option></select></label>}
+      {!isCash && institution === "Otro" ? <label className="grid gap-2 text-sm font-semibold sm:col-span-2" htmlFor="account-other-institution">Nombre de otra entidad<input className={inputClass} id="account-other-institution" onChange={(event) => setOtherInstitution(event.target.value)} placeholder="Ej.: Cooperativa local" required value={otherInstitution} /></label> : null}
+      {isCash ? null : <label className="grid gap-2 text-sm font-semibold" htmlFor="account-number">{isCreditCard ? "Número de tarjeta o cuenta" : "Número de cuenta"} <span className="font-normal text-muted">(opcional)</span><input autoComplete="off" className={inputClass} id="account-number" inputMode="numeric" onChange={(event) => setAccountNumber(event.target.value)} placeholder={isCreditCard ? "Últimos 4 dígitos alcanzan" : "Ej.: 1234567"} value={accountNumber} /></label>}
+      <label className="grid gap-2 text-sm font-semibold" htmlFor="account-currency">Moneda<select className={`${inputClass} disabled:opacity-60`} disabled={editing} id="account-currency" onChange={(event) => setCurrency(event.target.value as "PYG" | "USD")} value={currency}><option value="PYG">Guaraníes (PYG)</option><option value="USD">Dólares (USD)</option></select></label>
+      <label className="grid gap-2 text-sm font-semibold" htmlFor="account-opening-value">{openingLabel}<MoneyInput className={inputClass} decimals={decimals} id="account-opening-value" onChange={setOpeningValue} value={openingValue} /></label>
+      {isCreditCard ? <>
+        <label className="grid gap-2 text-sm font-semibold" htmlFor="account-credit-limit">Límite de crédito <span className="font-normal text-muted">(opcional)</span><MoneyInput className={inputClass} decimals={decimals} id="account-credit-limit" onChange={setCreditLimit} value={creditLimit} /></label>
+        <label className="grid gap-2 text-sm font-semibold" htmlFor="account-closing-day">Día de cierre <span className="font-normal text-muted">(opcional)</span><select className={inputClass} id="account-closing-day" onChange={(event) => setClosingDay(event.target.value)} value={closingDay}><option value="">Sin definir</option>{dayOptions}</select></label>
+        <label className="grid gap-2 text-sm font-semibold" htmlFor="account-due-day">Día de vencimiento <span className="font-normal text-muted">(opcional)</span><select className={inputClass} id="account-due-day" onChange={(event) => setDueDay(event.target.value)} value={dueDay}><option value="">Sin definir</option>{dayOptions}</select></label>
+        <label className="grid gap-2 text-sm font-semibold sm:col-span-2" htmlFor="account-payment-account">Se paga desde <span className="font-normal text-muted">(opcional)</span><select className={inputClass} id="account-payment-account" onChange={(event) => setPaymentAccountId(event.target.value)} value={paymentAccountId}><option value="">Sin vincular</option>{paymentChoices.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.institution} · {candidate.name}</option>)}</select></label>
+      </> : null}
     </div>
-    {!isOnline ? <p aria-live="polite" className="text-danger">Necesitás conexión para crear una cuenta</p> : null}
-    {message ? <p aria-live="polite" className={message === "Cuenta creada." ? "text-signal" : "text-danger"}>{message}</p> : null}
-    <button className="w-fit rounded-xl bg-brand px-5 py-3 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-70" disabled={saving || !isOnline} type="submit">{saving ? "Guardando…" : "Crear cuenta"}</button>
+    {editing && openingValue === "0" ? <p className="text-xs text-muted">Dejá {isCreditCard ? "la deuda" : "el saldo"} inicial en 0 para no modificarlo.</p> : null}
+    {!isOnline ? <p aria-live="polite" className="text-danger">{editing ? "Necesitás conexión para guardar los cambios" : "Necesitás conexión para crear una cuenta"}</p> : null}
+    {message ? <p aria-live="polite" className={succeeded ? "text-signal" : "text-danger"}>{message}</p> : null}
+    <div className="flex flex-wrap gap-3">
+      <button className="w-fit rounded-xl bg-brand px-5 py-3 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-70" disabled={saving || !isOnline} type="submit">{saving ? "Guardando…" : editing ? "Guardar cambios" : isCreditCard ? "Crear tarjeta" : "Crear cuenta"}</button>
+      {onCancel ? <button className="rounded-xl border border-border px-5 py-3 font-semibold" disabled={saving} onClick={onCancel} type="button">Cancelar</button> : null}
+    </div>
   </form>;
 }

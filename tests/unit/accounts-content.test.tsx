@@ -43,8 +43,22 @@ describe("AccountsContent", () => {
     fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Efectivo" } });
     fireEvent.submit(screen.getByRole("button", { name: "Crear cuenta" }).closest("form")!);
 
-    expect(await screen.findByText("Cuenta creada.")).toBeInTheDocument();
-    expect(await screen.findByText("Ueno · Efectivo")).toBeInTheDocument();
+    expect(await screen.findByText("Efectivo creado.")).toBeInTheDocument();
+    expect(await screen.findByText("Efectivo", { selector: "h3" })).toBeInTheDocument();
     expect(mockedLoadPersonalLedger).toHaveBeenCalledTimes(2);
+  });
+  it("deletes an account after confirmation and explains accounts with movements", async () => {
+    mockedLoadPersonalLedger.mockResolvedValue(populatedLedger);
+    const eq = vi.fn().mockResolvedValue({ error: { code: "23503" } });
+    mockedCreateClient.mockReturnValue({ from: vi.fn(() => ({ delete: vi.fn(() => ({ eq })) })) } as never);
+    render(
+      <PersonalFinanceProvider initialLedger={populatedLedger} initialLedgerUpdatedAt="2026-09-09T00:00:00.000Z" userId="accounts-delete">
+        <AccountsContent />
+      </PersonalFinanceProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Eliminar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar eliminación" }));
+    expect(await screen.findByText("No se puede eliminar: tiene movimientos registrados.")).toBeInTheDocument();
+    expect(eq).toHaveBeenCalledWith("id", "cash-1");
   });
 });
