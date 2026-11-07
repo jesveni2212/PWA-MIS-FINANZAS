@@ -56,12 +56,20 @@ async function mutate(name: string, args: Record<string, unknown>, returnsId: bo
   }
 }
 
+async function savePaymentMethods(id: string, draft: PersonalBenefitDraft): Promise<void> {
+  if (!draft.paymentMethods) return;
+  await mutate("set_personal_benefit_payment_methods", { p_benefit_id: id, p_methods: draft.paymentMethods }, false);
+}
+
 export async function createPersonalBenefit(draft: PersonalBenefitDraft): Promise<string> {
-  return await mutate("create_personal_benefit", draftArguments(draft), true) as string;
+  const id = await mutate("create_personal_benefit", draftArguments(draft), true) as string;
+  await savePaymentMethods(id, draft);
+  return id;
 }
 
 export async function updatePersonalBenefit(id: string, draft: PersonalBenefitDraft): Promise<void> {
   await mutate("update_personal_benefit", { ...draftArguments(draft), p_benefit_id: id }, false);
+  await savePaymentMethods(id, draft);
 }
 
 export async function duplicatePersonalBenefit(id: string, validFrom: string, validUntil: string, recurrence: BenefitRecurrence): Promise<string> {

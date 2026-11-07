@@ -1,5 +1,5 @@
 import { calculateRebateCap } from "@/lib/benefits/matching";
-import type { PersonalBenefit } from "@/lib/benefits/types";
+import { benefitPaymentMethods, type BenefitPaymentMethod, type PersonalBenefit } from "@/lib/benefits/types";
 
 export const personalBenefitsLoadError = "No pudimos cargar tus beneficios personales. Volvé a intentar.";
 
@@ -48,6 +48,13 @@ function date(value: unknown): string {
   return result;
 }
 
+function paymentMethods(value: unknown): BenefitPaymentMethod[] {
+  if (value === undefined || value === null) return [];
+  const known = benefitPaymentMethods.map((method) => method.value as string);
+  if (!Array.isArray(value) || value.some((method) => typeof method !== "string" || !known.includes(method))) throw new PersonalBenefitsLoadError();
+  return value as BenefitPaymentMethod[];
+}
+
 function parseBenefit(value: unknown): PersonalBenefit {
   const row = record(value);
   if (row.benefit_type !== "rebate"
@@ -78,6 +85,7 @@ function parseBenefit(value: unknown): PersonalBenefit {
     currency: row.currency, recurrence: row.recurrence, weekdays: [...row.weekdays], validFrom, validUntil,
     channel: row.channel, conditions: nullableText(row.conditions), sourceUrl: nullableText(row.source_url),
     sourceCheckedAt: nullableText(row.source_checked_at), status: row.status,
+    paymentMethods: paymentMethods(row.payment_methods),
   };
 }
 

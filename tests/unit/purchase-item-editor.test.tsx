@@ -60,3 +60,14 @@ describe("PurchaseItemEditor", () => {
     expect(screen.queryByRole("textbox", { name: /archivo|foto|imagen/i })).not.toBeInTheDocument();
   });
 });
+
+describe("PurchaseItemEditor product mode", () => {
+  it("adds products one by one starting at quantity 1 and shows extra actions", () => {
+    const onChange = vi.fn();
+    render(<PurchaseItemEditor amount={0} extraActions={<button type="button">Escanear factura</button>} items={[]} onChange={onChange} productMode />);
+    expect(screen.queryByRole("button", { name: "Añadir ítem" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Escanear factura" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Añadir producto" }));
+    expect(onChange).toHaveBeenCalledWith([{ description: "", quantity: "1", unitPrice: "" }]);
+  });
+});

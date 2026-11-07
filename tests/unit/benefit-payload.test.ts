@@ -26,9 +26,14 @@ describe("benefit payload", () => {
       merchantName: "Supermercado", merchantAliases: ["Super"], benefitType: "rebate",
       rateBps: 2500, purchaseCap: 1000.1, rebateCap: 250.03, usedPurchase: 200, usedRebate: 50,
       currency: "PYG", recurrence: "monthly", weekdays: [1, 3], validFrom: "2026-09-01", validUntil: "2026-09-30",
-      channel: "all", conditions: null, sourceUrl: null, sourceCheckedAt: null, status: "active",
+      channel: "all", conditions: null, sourceUrl: null, sourceCheckedAt: null, status: "active", paymentMethods: [],
     }]);
     expect(parsePersonalBenefitsPayload({ benefits: [] })).toEqual([]);
+  });
+
+  it("parses payment methods and rejects unknown ones", () => {
+    expect(parsePersonalBenefitsPayload({ benefits: [{ ...row, payment_methods: ["qr", "wallet"] }] })[0].paymentMethods).toEqual(["qr", "wallet"]);
+    expect(() => parsePersonalBenefitsPayload({ benefits: [{ ...row, payment_methods: ["cash"] }] })).toThrow();
   });
 
   it("preserves weekly persisted rows for forward compatibility", () => {

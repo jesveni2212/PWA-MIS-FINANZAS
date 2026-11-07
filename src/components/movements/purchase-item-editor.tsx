@@ -1,6 +1,6 @@
 "use client";
 
-import { ChangeEvent, useMemo } from "react";
+import { ChangeEvent, ReactNode, useMemo } from "react";
 import { MoneyInput } from "@/components/ui/money-input";
 import { PurchaseItemDraft } from "@/lib/finance/types";
 
@@ -8,6 +8,9 @@ type PurchaseItemEditorProps = {
   items: PurchaseItemDraft[];
   onChange: (items: PurchaseItemDraft[]) => void;
   amount: number;
+  /** Supermarket mode: products are added one by one and extra actions (scan) are shown. */
+  productMode?: boolean;
+  extraActions?: ReactNode;
 };
 
 const currencyFormatter = new Intl.NumberFormat("es-PY", {
@@ -25,7 +28,7 @@ function toNonNegativeNumber(value: string) {
   return Number.isFinite(number) && number >= 0 ? number : null;
 }
 
-export function PurchaseItemEditor({ items, onChange, amount }: PurchaseItemEditorProps) {
+export function PurchaseItemEditor({ items, onChange, amount, productMode = false, extraActions }: PurchaseItemEditorProps) {
   const total = useMemo(
     () => items.reduce((sum, item) => {
       const quantity = toNonNegativeNumber(item.quantity);
@@ -52,7 +55,7 @@ export function PurchaseItemEditor({ items, onChange, amount }: PurchaseItemEdit
           const itemNumber = index + 1;
           return (
             <fieldset className="grid gap-3 rounded-2xl border border-border bg-surface p-4" key={itemNumber}>
-              <legend className="font-semibold">Ítem {itemNumber}</legend>
+              <legend className="font-semibold">{productMode ? "Producto" : "Ítem"} {itemNumber}</legend>
               <label className="grid gap-2 text-sm font-semibold" htmlFor={`purchase-item-description-${itemNumber}`}>
                 Descripción del ítem {itemNumber}
                 <input
@@ -100,13 +103,16 @@ export function PurchaseItemEditor({ items, onChange, amount }: PurchaseItemEdit
           );
         })}
       </div>
-      <button
-        className="w-fit rounded-xl bg-brand px-5 py-3 font-semibold text-brand-foreground"
-        onClick={() => updateItems([...items, { description: "", quantity: "", unitPrice: "" }])}
-        type="button"
-      >
-        Añadir ítem
-      </button>
+      <div className="flex flex-wrap items-start gap-3">
+        <button
+          className="w-fit rounded-xl bg-brand px-5 py-3 font-semibold text-brand-foreground"
+          onClick={() => updateItems([...items, { description: "", quantity: productMode ? "1" : "", unitPrice: "" }])}
+          type="button"
+        >
+          {productMode ? "Añadir producto" : "Añadir ítem"}
+        </button>
+        {extraActions}
+      </div>
       <p className="font-semibold">Total de ítems: {formatCurrency(total)}</p>
       {amount > 0 && total !== amount ? (
         <p aria-live="polite" className="text-amber-300">El total de ítems no coincide con el importe del movimiento.</p>

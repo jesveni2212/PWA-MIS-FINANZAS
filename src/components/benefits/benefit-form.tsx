@@ -8,9 +8,9 @@ import { usePersonalFinance } from "@/components/finance/personal-finance-provid
 import { MoneyInput } from "@/components/ui/money-input";
 import { MoneyValue } from "@/components/ui/money-value";
 import { calculateRebateCap } from "@/lib/benefits/matching";
-import type { BenefitChannel, BenefitRecurrence, BenefitStatus, PersonalBenefit, PersonalBenefitDraft } from "@/lib/benefits/types";
+import { benefitPaymentMethods, type BenefitChannel, type BenefitPaymentMethod, type BenefitRecurrence, BenefitStatus, PersonalBenefit, PersonalBenefitDraft } from "@/lib/benefits/types";
 
-type BenefitFormProps = { initialValue?: PersonalBenefit; periodStart: string; onSaved?: (draft: PersonalBenefitDraft) => void; onCancel?: () => void };
+type BenefitFormProps = { initialValue?: PersonalBenefit; /** Existing benefit whose fields prefill a new one (duplicate). */ template?: PersonalBenefit; periodStart: string; onSaved?: (draft: PersonalBenefitDraft) => void; onCancel?: () => void };
 
 const inputClass = "min-w-0 w-full rounded-xl border border-border bg-background px-4 py-3 disabled:opacity-60";
 const labelClass = "grid min-w-0 gap-2 text-sm font-semibold";
@@ -22,31 +22,33 @@ function endOfMonth(periodStart: string) {
   return date.toISOString().slice(0, 10);
 }
 
-export function BenefitForm({ initialValue, periodStart, onSaved, onCancel }: BenefitFormProps) {
+export function BenefitForm({ initialValue, template, periodStart, onSaved, onCancel }: BenefitFormProps) {
   const finance = usePersonalFinance();
   const { createBenefit, updateBenefit } = usePersonalBenefits();
   const cards = finance.ledger.accounts.filter((account) => account.accountType === "credit_card");
-  const [accountId, setAccountId] = useState(initialValue?.accountId ?? "");
-  const [merchant, setMerchant] = useState(initialValue?.merchantName ?? "");
-  const [aliases, setAliases] = useState(initialValue?.merchantAliases.join(", ") ?? "");
-  const [weekdays, setWeekdays] = useState(initialValue?.weekdays ?? []);
-  const [recurrence, setRecurrence] = useState<BenefitRecurrence>(initialValue?.recurrence ?? "monthly");
+  const seed = initialValue ?? template;
+  const [accountId, setAccountId] = useState(seed?.accountId ?? "");
+  const [merchant, setMerchant] = useState(seed?.merchantName ?? "");
+  const [aliases, setAliases] = useState(seed?.merchantAliases.join(", ") ?? "");
+  const [weekdays, setWeekdays] = useState(seed?.weekdays ?? []);
+  const [recurrence, setRecurrence] = useState<BenefitRecurrence>(seed?.recurrence ?? "monthly");
   const [validFrom, setValidFrom] = useState(initialValue?.validFrom ?? periodStart);
   const [validUntil, setValidUntil] = useState(initialValue?.validUntil ?? endOfMonth(periodStart));
-  const [ratePercent, setRatePercent] = useState(initialValue ? String(initialValue.rateBps / 100) : "");
-  const [purchaseCap, setPurchaseCap] = useState(initialValue ? String(initialValue.purchaseCap) : "");
-  const [currency, setCurrency] = useState(initialValue?.currency ?? "PYG");
-  const [channel, setChannel] = useState<BenefitChannel>(initialValue?.channel ?? "all");
-  const [conditions, setConditions] = useState(initialValue?.conditions ?? "");
-  const [sourceUrl, setSourceUrl] = useState(initialValue?.sourceUrl ?? "");
+  const [ratePercent, setRatePercent] = useState(seed ? String(seed.rateBps / 100) : "");
+  const [purchaseCap, setPurchaseCap] = useState(seed ? String(seed.purchaseCap) : "");
+  const [currency, setCurrency] = useState(seed?.currency ?? "PYG");
+  const [channel, setChannel] = useState<BenefitChannel>(seed?.channel ?? "all");
+  const [conditions, setConditions] = useState(seed?.conditions ?? "");
+  const [sourceUrl, setSourceUrl] = useState(seed?.sourceUrl ?? "");
   const [status, setStatus] = useState<BenefitStatus>(initialValue?.status ?? "draft");
+  const [paymentMethods, setPaymentMethods] = useState<BenefitPaymentMethod[]>(seed?.paymentMethods ?? []);
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const card = cards.find((account) => account.id === accountId);
   const cardsLoading = finance.isSyncing && !cards.length;
   const cardsUnavailable = finance.freshness === "offline" && finance.lastUpdatedAt === null;
-  const weekly = recurrence === "weekly" || initialValue?.recurrence === "weekly";
+  const weekly = recurrence === "weekly" || seed?.recurrence === "weekly";
   const rateBps = Math.round(Number(ratePercent) * 100);
   const numericCap = Number(purchaseCap);
   const validNumbers = Number.isSafeInteger(rateBps) && rateBps > 0 && rateBps <= 10000 && Number.isFinite(numericCap) && numericCap > 0 && numericCap <= 999_999_999_999.99;
@@ -78,7 +80,7 @@ export function BenefitForm({ initialValue, periodStart, onSaved, onCancel }: Be
       benefitType: "rebate", rateBps, purchaseCap: numericCap, rebateCap, currency, recurrence,
       weekdays: [...weekdays].sort((a, b) => a - b), validFrom, validUntil, channel,
       conditions: conditions.trim() || null, sourceUrl: sourceUrl.trim() || null,
-      sourceCheckedAt: initialValue?.sourceCheckedAt ?? null, status,
+      sourceCheckedAt: initialValue?.sourceCheckedAt ?? null, status, paymentMethods,
     };
     setSaving(true); setMessage("");
     try {
@@ -90,8 +92,8 @@ export function BenefitForm({ initialValue, periodStart, onSaved, onCancel }: Be
     finally { setSaving(false); }
   }
 
-  return <form aria-label={initialValue ? "Editar beneficio" : "Nuevo beneficio"} className="grid gap-5 rounded-2xl border border-border bg-panel p-5 sm:p-6" onSubmit={submit}>
-    <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-signal">{initialValue ? "Editar beneficio" : "Nuevo beneficio"}</p><h2 className="mt-2 font-serif text-2xl font-semibold">Promoción manual</h2><p className="mt-2 text-sm text-muted">Configurá la vigencia y los topes según las condiciones de la promoción.</p></div>
+  return <form aria-label={initialValue ? "Editar beneficio" : template ? "Duplicar beneficio" : "Nuevo beneficio"} className="grid gap-5 rounded-2xl border border-border bg-panel p-5 sm:p-6" onSubmit={submit}>
+    <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-signal">{initialValue ? "Editar beneficio" : template ? "Duplicar beneficio" : "Nuevo beneficio"}</p><h2 className="mt-2 font-serif text-2xl font-semibold">Promoción manual</h2><p className="mt-2 text-sm text-muted">Configurá la vigencia y los topes según las condiciones de la promoción.</p></div>
     {cardsLoading ? <p role="status">Cargando tarjetas…</p> : cardsUnavailable ? <div className="grid justify-items-start gap-3" role="alert"><p>No pudimos cargar tus tarjetas. Volvé a intentar.</p><button className="rounded-xl border border-border px-4 py-2 font-semibold disabled:opacity-60" disabled={retrying} onClick={() => void retryCards()} type="button">Reintentar tarjetas</button></div> : !cards.length ? <p className="text-muted">Todavía no registraste tarjetas de crédito. <Link className="font-semibold text-signal underline" href="/cuentas">Registrar tarjeta</Link></p> : null}
     <fieldset className="grid min-w-0 gap-5 disabled:opacity-70" disabled={saving || weekly}>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -110,6 +112,7 @@ export function BenefitForm({ initialValue, periodStart, onSaved, onCancel }: Be
         <label className={labelClass}>Moneda<select className={inputClass} onChange={(event) => setCurrency(event.target.value)} value={currency}><option value="PYG">Guaraníes (PYG)</option><option value="USD">Dólares (USD)</option></select></label>
         <label className={labelClass}>Canal<select className={inputClass} onChange={(event) => setChannel(event.target.value as BenefitChannel)} value={channel}><option value="all">Todos</option><option value="physical">Presencial</option><option value="app">Aplicación</option><option value="web">Web</option></select></label>
       </div>
+      <fieldset className="grid gap-3"><legend className="mb-3 text-sm font-semibold">¿Cómo se paga para que aplique?</legend><div className="grid gap-2 sm:grid-cols-2">{benefitPaymentMethods.map((method) => <label className="flex items-start gap-2 rounded-xl border border-border px-3 py-2 text-sm has-[:checked]:border-signal has-[:checked]:bg-brand-soft" key={method.value}><input checked={paymentMethods.includes(method.value)} className="mt-1" onChange={(event) => setPaymentMethods((current) => event.target.checked ? [...current, method.value] : current.filter((value) => value !== method.value))} type="checkbox" /><span>{method.label}{method.hint ? <span className="block text-xs text-muted">{method.hint}</span> : null}</span></label>)}</div></fieldset>
       <div className="rounded-xl border border-signal/30 bg-brand-soft p-4"><p className="text-sm text-muted">Tope de reintegro = tope de compras × porcentaje</p><output aria-label="Tope de reintegro calculado" className="mt-2 block text-2xl font-semibold text-signal"><MoneyValue amount={rebateCap} currency={currency} /></output></div>
       <label className={labelClass}>Condiciones<textarea className={inputClass} onChange={(event) => setConditions(event.target.value)} rows={3} value={conditions} /></label>
       <label className={labelClass}>URL de la fuente (opcional)<input className={inputClass} onChange={(event) => setSourceUrl(event.target.value)} type="url" value={sourceUrl} /></label>

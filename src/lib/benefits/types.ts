@@ -2,6 +2,15 @@ export type BenefitStatus = "draft" | "active" | "expired" | "disabled";
 export type BenefitType = "rebate";
 export type BenefitRecurrence = "monthly" | "weekly";
 export type BenefitChannel = "all" | "physical" | "app" | "web";
+export type BenefitPaymentMethod = "physical_card" | "wallet" | "qr" | "app" | "payment_link";
+
+export const benefitPaymentMethods: { value: BenefitPaymentMethod; label: string; hint?: string }[] = [
+  { value: "physical_card", label: "Tarjeta física" },
+  { value: "wallet", label: "Apple Pay / Google Pay" },
+  { value: "qr", label: "QR" },
+  { value: "app", label: "A través de la aplicación", hint: "Ej.: Petrobras Premmia, Enex" },
+  { value: "payment_link", label: "A través de link de pago", hint: "Ej.: Real Online" },
+];
 
 export type PersonalBenefit = {
   id: string;
@@ -25,6 +34,7 @@ export type PersonalBenefit = {
   sourceUrl: string | null;
   sourceCheckedAt: string | null;
   status: BenefitStatus;
+  paymentMethods?: BenefitPaymentMethod[];
 };
 
 export type PersonalBenefitDraft = Omit<

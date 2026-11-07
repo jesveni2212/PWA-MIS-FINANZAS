@@ -176,4 +176,14 @@ describe("OperationForm", () => {
     expect(screen.getByLabelText("Cuenta de destino disponible")).toBeInTheDocument();
     expect(screen.queryByLabelText("Cuenta de origen disponible")).not.toBeInTheDocument();
   });
+  it("switches to product-by-product entry with invoice scanning for supermarket categories", () => {
+    render(<OperationForm accounts={accounts} initialOperationType="expense" />);
+    expect(screen.getByRole("button", { name: "Añadir ítem" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Escanear factura" })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Categoría"), { target: { value: "Súper" } });
+
+    expect(screen.getByRole("button", { name: "Añadir producto" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Escanear factura" })).toBeInTheDocument();
+  });
 });

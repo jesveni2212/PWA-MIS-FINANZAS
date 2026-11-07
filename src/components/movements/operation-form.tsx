@@ -3,11 +3,13 @@
 import { FormEvent, useMemo, useState } from "react";
 import { useOptionalPersonalBenefits } from "@/components/benefits/personal-benefits-provider";
 import { usePersonalFinance } from "@/components/finance/personal-finance-provider";
+import { InvoiceScanner } from "@/components/movements/invoice-scanner";
 import { PurchaseItemEditor } from "@/components/movements/purchase-item-editor";
 import { MoneyInput } from "@/components/ui/money-input";
 import { MoneyValue } from "@/components/ui/money-value";
 import { accountLabel } from "@/lib/finance/card-cycle";
 import { findMatchingBenefit } from "@/lib/benefits/matching";
+import type { ScannedInvoice } from "@/lib/finance/invoice-scan";
 import type { BenefitMatchInput, BenefitPreview, PersonalBenefit } from "@/lib/benefits/types";
 import type { OperationType, PersonalAccount, PersonalTransactionDraft, PurchaseItemDraft } from "@/lib/finance/types";
 
@@ -93,6 +95,14 @@ export function OperationForm({ accounts, initialOperationType, initialAccountId
   const amountDecimals = amountAccount?.currency === "USD" ? 2 : 0;
   const categoryNeeded = operationType === "income" || operationType === "expense" || operationType === "card_purchase";
   const purchase = operationType === "expense" || operationType === "card_purchase";
+  const supermarket = purchase && /super/.test(category.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase());
+  function applyScan(invoice: ScannedInvoice) {
+    setItems(invoice.items.map((item) => ({ description: item.description, quantity: String(item.quantity), unitPrice: String(item.unitPrice) })));
+    if (invoice.merchant && !merchant.trim()) setMerchant(invoice.merchant);
+    if (invoice.occurredOn) setDate(invoice.occurredOn);
+    const itemsTotal = invoice.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+    if (!amount) setAmount(String(Math.round(invoice.total ?? itemsTotal)));
+  }
   const benefitInput = useMemo<BenefitMatchInput | null>(() => {
     const numericAmount = Number(amount);
     const trimmedMerchant = merchant.trim();
@@ -141,7 +151,7 @@ export function OperationForm({ accounts, initialOperationType, initialAccountId
     {categoryNeeded && <label className="grid gap-2 text-sm font-semibold" htmlFor="operation-category">Categoría<input className="rounded-xl border border-border bg-surface px-4 py-3" id="operation-category" value={category} onChange={(event) => setCategory(event.target.value)} /></label>}
     <label className="grid gap-2 text-sm font-semibold" htmlFor="operation-date">Fecha<input className="rounded-xl border border-border bg-surface px-4 py-3" id="operation-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
     <label className="grid gap-2 text-sm font-semibold" htmlFor="operation-note">Nota <span className="font-normal text-muted">(opcional)</span><textarea className="min-h-24 rounded-xl border border-border bg-surface px-4 py-3" id="operation-note" value={note} onChange={(event) => setNote(event.target.value)} /></label>
-    {purchase && <><label className="grid gap-2 text-sm font-semibold" htmlFor="operation-merchant">Comercio <span className="font-normal text-muted">(opcional)</span><input className="rounded-xl border border-border bg-surface px-4 py-3" id="operation-merchant" value={merchant} onChange={(event) => setMerchant(event.target.value)} /></label>{benefitEvaluation ? benefitEvaluation.benefit && benefitEvaluation.preview ? <BenefitPreviewResult benefit={benefitEvaluation.benefit} preview={benefitEvaluation.preview} rulesAreCached={benefitEvaluation.rulesAreCached} /> : <BenefitNoMatch /> : null}<PurchaseItemEditor amount={Number.isFinite(Number(amount)) ? Number(amount) : 0} items={items} onChange={setItems} /></>}
+    {purchase && <><label className="grid gap-2 text-sm font-semibold" htmlFor="operation-merchant">Comercio <span className="font-normal text-muted">(opcional)</span><input className="rounded-xl border border-border bg-surface px-4 py-3" id="operation-merchant" value={merchant} onChange={(event) => setMerchant(event.target.value)} /></label>{benefitEvaluation ? benefitEvaluation.benefit && benefitEvaluation.preview ? <BenefitPreviewResult benefit={benefitEvaluation.benefit} preview={benefitEvaluation.preview} rulesAreCached={benefitEvaluation.rulesAreCached} /> : <BenefitNoMatch /> : null}<PurchaseItemEditor amount={Number.isFinite(Number(amount)) ? Number(amount) : 0} extraActions={supermarket ? <InvoiceScanner onScanned={applyScan} /> : undefined} items={items} onChange={setItems} productMode={supermarket} /></>}
     {message && <p aria-live="polite">{message}</p>}
     {benefitsStale ? <p className="text-sm text-muted" role="status">La operación se guardó, pero el resumen de beneficios puede estar desactualizado.</p> : null}
     <button className="w-fit rounded-xl bg-brand px-5 py-3 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-70" disabled={saving} type="submit">{saving ? "Guardando…" : "Guardar operación"}</button>

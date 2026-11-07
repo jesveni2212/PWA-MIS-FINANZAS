@@ -121,32 +121,20 @@ describe("BenefitsContent", () => {
     await waitFor(() => expect(store.disableBenefit).toHaveBeenCalledWith(benefit.id));
   });
 
-  it("duplicates only after user-selected dates and retains them on validation failure", async () => {
-    store.duplicateBenefit.mockRejectedValueOnce(new Error("Vigencia rechazada."));
-    render(<BenefitsContent periodStart="2026-09-01" />);
-    fireEvent.click(screen.getByRole("button", { name: "Duplicar período anterior" }));
-    expect(screen.getByLabelText("Nueva fecha inicial")).toHaveValue("");
+  it("duplicates into a prefilled form that can be edited before saving as a draft", async () => {
+    store.benefits = [{ ...benefit, status: "disabled", paymentMethods: ["qr"] }];
+    render(<BenefitsContent periodStart="2026-10-01" />);
+    fireEvent.click(screen.getByRole("button", { name: "Duplicar" }));
+    expect(screen.getByRole("form", { name: "Duplicar beneficio" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Comercio")).toHaveValue(benefit.merchantName);
+    expect(screen.getByLabelText("QR")).toBeChecked();
+    expect(screen.getByLabelText("Desde", { exact: true })).toHaveValue("2026-10-01");
+    fireEvent.change(screen.getByLabelText("Comercio"), { target: { value: "Otro comercio" } });
+    fireEvent.click(screen.getByLabelText("Apple Pay / Google Pay"));
+    fireEvent.click(screen.getByRole("button", { name: "Guardar beneficio" }));
+    await waitFor(() => expect(store.createBenefit).toHaveBeenCalledWith(expect.objectContaining({ merchantName: "Otro comercio", status: "draft", validFrom: "2026-10-01", paymentMethods: ["qr", "wallet"] })));
     expect(store.duplicateBenefit).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("Nueva fecha inicial"), { target: { value: "2026-10-01" } });
-    fireEvent.change(screen.getByLabelText("Nueva fecha final"), { target: { value: "2026-10-31" } });
-    fireEvent.click(screen.getByRole("button", { name: "Duplicar beneficio" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Vigencia rechazada.");
-    expect(screen.getByLabelText("Nueva fecha inicial")).toHaveValue("2026-10-01");
-    expect(store.duplicateBenefit).toHaveBeenCalledWith(benefit.id, "2026-10-01", "2026-10-31");
-    fireEvent.click(screen.getByRole("button", { name: "Duplicar beneficio" }));
-    await waitFor(() => expect(screen.queryByRole("form", { name: "Duplicar beneficio" })).not.toBeInTheDocument());
-    expect(screen.getByText("Beneficio duplicado como borrador.")).toHaveAttribute("role", "status");
-    expect(screen.getByRole("link", { name: "Ver período guardado" })).toHaveAttribute("href", "/beneficios?periodo=2026-10");
-  });
-
-  it("rejects reversed duplicate dates before invoking the provider", () => {
-    render(<BenefitsContent periodStart="2026-09-01" />);
-    fireEvent.click(screen.getByRole("button", { name: "Duplicar período anterior" }));
-    fireEvent.change(screen.getByLabelText("Nueva fecha inicial"), { target: { value: "2026-10-31" } });
-    fireEvent.change(screen.getByLabelText("Nueva fecha final"), { target: { value: "2026-10-01" } });
-    fireEvent.submit(screen.getByRole("form", { name: "Duplicar beneficio" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(/Elegí una vigencia válida/);
-    expect(store.duplicateBenefit).not.toHaveBeenCalled();
+    expect(await screen.findByText("Beneficio duplicado como borrador.")).toHaveAttribute("role", "status");
   });
 
   it("keeps weekly rules visible but disables edit and duplicate", () => {
@@ -154,7 +142,7 @@ describe("BenefitsContent", () => {
     render(<BenefitsContent periodStart="2026-09-01" />);
     expect(screen.getByText(/Semanal/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Editar" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Duplicar período anterior" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Duplicar" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Desactivar" })).toBeEnabled();
   });
 

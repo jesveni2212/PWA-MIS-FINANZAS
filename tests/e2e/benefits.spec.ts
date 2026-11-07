@@ -72,10 +72,10 @@ authenticatedTest.describe("beneficios de tarjetas", () => {
     await expect(article).toBeVisible();
     await expect(article).toContainText("120.000");
 
-    await article.getByRole("button", { name: "Duplicar período anterior" }).click();
-    await authenticatedPage.getByLabel("Nueva fecha inicial").fill(dates.nextMonthStart);
-    await authenticatedPage.getByLabel("Nueva fecha final").fill(dates.nextMonthEnd);
-    await authenticatedPage.getByRole("button", { name: "Duplicar beneficio" }).click();
+    await article.getByRole("button", { name: "Duplicar", exact: true }).click();
+    await authenticatedPage.getByLabel("Desde", { exact: true }).fill(dates.nextMonthStart);
+    await authenticatedPage.getByLabel("Hasta", { exact: true }).fill(dates.nextMonthEnd);
+    await authenticatedPage.getByRole("button", { name: "Guardar beneficio" }).click();
     await expect(authenticatedPage.getByText("Beneficio duplicado como borrador.", { exact: true })).toBeVisible();
 
     await authenticatedPage.goto("/movimientos?tipo=card_purchase");
