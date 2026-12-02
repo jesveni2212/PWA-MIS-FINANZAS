@@ -1,42 +1,45 @@
 "use client";
 
-import { ChangeEvent, ReactNode, useMemo } from "react";
+import { ChangeEvent, useMemo } from "react";
 import { MoneyInput } from "@/components/ui/money-input";
+import { formatMoneyInput } from "@/lib/finance/money";
+import { minorUnitsToDecimal, purchaseQuantityInThousandths, roundToMinorUnits } from "@/lib/finance/personal-ledger-decimal";
 import { PurchaseItemDraft } from "@/lib/finance/types";
 
 type PurchaseItemEditorProps = {
   items: PurchaseItemDraft[];
   onChange: (items: PurchaseItemDraft[]) => void;
-  amount: number;
-  /** Supermarket mode: products are added one by one and extra actions (scan) are shown. */
+  amount: string;
+  /** Currency of the movement; decides decimals and how totals are shown. Defaults to PYG. */
+  currency?: "PYG" | "USD";
+  /** Supermarket mode: products are added one by one, starting at quantity 1. */
   productMode?: boolean;
-  extraActions?: ReactNode;
 };
 
-const currencyFormatter = new Intl.NumberFormat("es-PY", {
-  style: "currency",
-  currency: "PYG",
-  maximumFractionDigits: 0,
-});
+const decimalsByCurrency = { PYG: 0, USD: 2 } as const;
 
-function formatCurrency(value: number) {
-  return currencyFormatter.format(value).replace(/^Gs\.\s?/, "₲ ");
+function formatCurrency(minorUnits: bigint, currency: "PYG" | "USD") {
+  const value = formatMoneyInput(minorUnitsToDecimal(minorUnits, decimalsByCurrency[currency]));
+  return `${currency === "PYG" ? "₲" : "USD"} ${value}`;
 }
 
-function toNonNegativeNumber(value: string) {
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : null;
+function purchaseTotal(items: PurchaseItemDraft[], decimals: number): bigint | null {
+  let total = 0n;
+  for (const item of items) {
+    const quantity = purchaseQuantityInThousandths(item.quantity);
+    const unitPrice = roundToMinorUnits(item.unitPrice || "0", decimals);
+    if (quantity === null || unitPrice === null || unitPrice < 0n) return null;
+
+    // Round each line to the nearest minor unit, rounding exact halves up.
+    total += (quantity * unitPrice + 500n) / 1000n;
+  }
+  return total;
 }
 
-export function PurchaseItemEditor({ items, onChange, amount, productMode = false, extraActions }: PurchaseItemEditorProps) {
-  const total = useMemo(
-    () => items.reduce((sum, item) => {
-      const quantity = toNonNegativeNumber(item.quantity);
-      const unitPrice = toNonNegativeNumber(item.unitPrice);
-      return quantity === null || unitPrice === null ? sum : sum + quantity * unitPrice;
-    }, 0),
-    [items],
-  );
+export function PurchaseItemEditor({ items, onChange, amount, currency = "PYG", productMode = false }: PurchaseItemEditorProps) {
+  const decimals = decimalsByCurrency[currency];
+  const total = useMemo(() => purchaseTotal(items, decimals), [decimals, items]);
+  const amountMinorUnits = roundToMinorUnits(amount, decimals);
 
   function updateItems(nextItems: PurchaseItemDraft[]) {
     onChange(nextItems);
@@ -71,9 +74,11 @@ export function PurchaseItemEditor({ items, onChange, amount, productMode = fals
                   <input
                     className="rounded-xl border border-border bg-background px-4 py-3"
                     id={`purchase-item-quantity-${itemNumber}`}
-                    min="0"
+                    inputMode="decimal"
+                    max="999999999.999"
+                    min="0.001"
                     onChange={(event) => updateItem(index, "quantity", event)}
-                    step="any"
+                    step="0.001"
                     type="number"
                     value={item.quantity}
                   />
@@ -83,6 +88,7 @@ export function PurchaseItemEditor({ items, onChange, amount, productMode = fals
                   <MoneyInput
                     className="rounded-xl border border-border bg-background px-4 py-3"
                     id={`purchase-item-unit-price-${itemNumber}`}
+                    decimals={decimals}
                     min="0"
                     onChange={(value) => updateItems(items.map((currentItem, itemIndex) => (
                       itemIndex === index ? { ...currentItem, unitPrice: value } : currentItem
@@ -111,10 +117,9 @@ export function PurchaseItemEditor({ items, onChange, amount, productMode = fals
         >
           {productMode ? "Añadir producto" : "Añadir ítem"}
         </button>
-        {extraActions}
       </div>
-      <p className="font-semibold">Total de ítems: {formatCurrency(total)}</p>
-      {amount > 0 && total !== amount ? (
+      <p className="font-semibold">Total de ítems: {total === null ? "—" : formatCurrency(total, currency)}</p>
+      {total !== null && amountMinorUnits !== null && amountMinorUnits > 0n && total !== amountMinorUnits ? (
         <p aria-live="polite" className="text-amber-300">El total de ítems no coincide con el importe del movimiento.</p>
       ) : null}
     </section>

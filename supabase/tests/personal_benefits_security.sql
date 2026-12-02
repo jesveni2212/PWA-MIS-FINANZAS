@@ -125,13 +125,14 @@ reset role;
 update public.personal_benefits set recurrence = 'monthly' where id = current_setting('test.benefit_id')::uuid;
 set local role authenticated;
 select lives_ok($$select public.disable_personal_benefit(current_setting('test.benefit_id')::uuid)$$, 'the owner can disable');
-select is(jsonb_array_length(public.get_personal_benefits('2026-09-01') -> 'benefits'), 0, 'disabled benefits are excluded from listing');
+select is(public.get_personal_benefits('2026-09-01') -> 'benefits' -> 0 ->> 'status', 'disabled', 'disabled benefits remain available to duplicate');
 select lives_ok($$select public.create_personal_benefit('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'Expired', '{}', ARRAY[2]::smallint[],
   '2026-09-01', '2026-09-30', 2000, 600000, 'PYG', 'all', null, null, 'expired')$$, 'expired benefits can be stored');
 select lives_ok($$select public.record_personal_transaction('card_purchase', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', null,
   100, '2026-09-15', null, null, 'Expired', '[]', null)$$, 'expired promotions do not block purchases');
 select is((select count(*)::integer from public.personal_benefit_applications), 4, 'expired promotions do not apply');
-select is(jsonb_array_length(public.get_personal_benefits('2026-09-01') -> 'benefits'), 1, 'listing includes expired benefits');
+select is((select count(*) from jsonb_array_elements(public.get_personal_benefits('2026-09-01') -> 'benefits') b
+  where b ->> 'status' in ('expired', 'disabled')), 2::bigint, 'listing includes expired and disabled benefits');
 select is(jsonb_array_length(public.get_personal_benefits('2026-10-15') -> 'benefits'), 1, 'listing filters the requested calendar month');
 
 select lives_ok($$select public.create_personal_benefit('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'CAFÉ, Ñandú S.A.', '{}', ARRAY[2]::smallint[],
@@ -214,5 +215,9 @@ select throws_ok($$select public.get_personal_benefits('2026-09-01')$$, '42501',
 reset role;
 select ok(not has_function_privilege('anon', 'public.get_personal_benefits(date)', 'EXECUTE'), 'anonymous RPC execution is revoked');
 select ok(not has_table_privilege('authenticated', 'public.benefit_merchant_aliases', 'INSERT'), 'catalog mutation is revoked');
+select lives_ok($$delete from public.financial_spaces
+  where created_by = '10101010-1010-4010-8010-101010101010' and kind = 'personal'$$,
+  'deleting a space with benefits and benefit applications succeeds');
+
 select * from finish();
 rollback;

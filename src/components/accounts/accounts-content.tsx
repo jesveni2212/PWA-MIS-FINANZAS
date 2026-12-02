@@ -1,24 +1,33 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useBalancesHidden } from "@/components/app-shell";
 import { AccountCard } from "@/components/accounts/account-card";
 import { AccountForm } from "@/components/accounts/account-form";
 import { usePersonalFinance } from "@/components/finance/personal-finance-provider";
-import { accountLabel, calculateCardCycle } from "@/lib/finance/card-cycle";
+import { accountLabel, calculateCardCycle, nextCardPaymentDate } from "@/lib/finance/card-cycle";
+import { PARAGUAY_TIME_ZONE, todayInParaguay } from "@/lib/finance/local-date";
 import type { PersonalAccount } from "@/lib/finance/types";
 import { createReminder } from "@/lib/reminders/repository";
 import { createClient } from "@/lib/supabase/client";
 
 export function AccountsContent() {
   const balancesHidden = useBalancesHidden();
-  const { ledger, refresh } = usePersonalFinance();
+  const { ledger, lastUpdatedAt, refresh } = usePersonalFinance();
   const [error, setError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Record<string, string>>({});
-  const [today] = useState(() => new Date().toISOString().slice(0, 10));
+  const reminderLocks = useRef(new Set<string>());
+  const [lockedReminders, setLockedReminders] = useState<ReadonlySet<string>>(new Set());
+  const [today, setToday] = useState(() => todayInParaguay());
+
+  useEffect(() => {
+    const updateToday = () => setToday(todayInParaguay());
+    window.addEventListener("focus", updateToday);
+    return () => window.removeEventListener("focus", updateToday);
+  }, []);
   const reloadAccounts = useCallback(async () => {
     setRefreshing(true);
     setError(false);
@@ -40,7 +49,7 @@ export function AccountsContent() {
     const { error: deleteError } = await createClient().from("accounts").delete().eq("id", account.id);
     if (deleteError) {
       setMessage(account.id, deleteError.code === "23503"
-        ? "No se puede eliminar: tiene movimientos registrados."
+        ? "No se puede eliminar: tiene movimientos o beneficios asociados."
         : "No pudimos eliminar la cuenta. Intentá de nuevo.");
       return;
     }
@@ -48,21 +57,34 @@ export function AccountsContent() {
   }
 
   async function createPaymentReminder(account: PersonalAccount) {
-    const cycle = calculateCardCycle(account, ledger.transactions, today);
-    if (!cycle || !account.dueDay) return;
+    if (!account.dueDay || reminderLocks.current.has(account.id)) return;
+    reminderLocks.current.add(account.id);
+    setLockedReminders(new Set(reminderLocks.current));
+    const name = `Pago de tarjeta ${accountLabel(account)}`;
     try {
-      await createReminder({
-        name: `Pago de tarjeta ${accountLabel(account)}`,
+      const { data: existing, error: lookupError } = await createClient().from("financial_reminders")
+        .select("id").eq("name", name).limit(1);
+      if (lookupError || !existing) throw new Error("No se pudo consultar el recordatorio.");
+      if (existing.length > 0) {
+        setMessage(account.id, "Ya existe un recordatorio para el pago de esta tarjeta.");
+        return;
+      }
+
+      const id = await createReminder({
+        name,
         category: "Tarjeta de crédito",
         amount: null,
         currency: null,
         recurrenceRule: { type: "monthly", day: account.dueDay },
-        startDate: cycle.dueDate,
+        startDate: nextCardPaymentDate(todayInParaguay(), account.dueDay),
         notifyDaysBefore: 3,
-        timezone: "America/Asuncion",
+        timezone: PARAGUAY_TIME_ZONE,
       });
-      setMessage(account.id, "Listo: te avisamos 3 días antes de cada vencimiento.");
+      if (!id) throw new Error("No se pudo confirmar la creación del recordatorio.");
+      setMessage(account.id, "Recordatorio creado para el pago de esta tarjeta.");
     } catch {
+      reminderLocks.current.delete(account.id);
+      setLockedReminders(new Set(reminderLocks.current));
       setMessage(account.id, "No pudimos crear el recordatorio. Intentá de nuevo.");
     }
   }
@@ -73,12 +95,14 @@ export function AccountsContent() {
       : <AccountCard
         account={account}
         actionMessage={messages[account.id]}
-        cycle={calculateCardCycle(account, ledger.transactions, today)}
+        cycle={calculateCardCycle(account, today)}
         hidden={balancesHidden}
         onCreateReminder={() => createPaymentReminder(account)}
         onDelete={() => deleteAccount(account)}
         onEdit={() => setEditingId(account.id)}
         paymentAccount={accounts.find((candidate) => candidate.id === account.paymentAccountId) ?? null}
+        reminderLocked={lockedReminders.has(account.id)}
+        statementRevision={lastUpdatedAt}
         today={today}
       />}
   </li>;

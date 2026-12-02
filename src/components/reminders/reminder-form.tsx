@@ -3,6 +3,7 @@
 import { type FormEvent, useState } from "react";
 
 import { MoneyInput } from "@/components/ui/money-input";
+import { PARAGUAY_TIME_ZONE, todayInParaguay } from "@/lib/finance/local-date";
 import { createReminder, updateReminder } from "@/lib/reminders/repository";
 import { validateRecurrenceRule } from "@/lib/reminders/recurrence";
 import type { Reminder, ReminderDraft, ReminderUpdate, RecurrenceRule, RecurrenceType } from "@/lib/reminders/types";
@@ -13,7 +14,7 @@ const monthNames = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Juli
 // Feb allows 29 so annual reminders can target leap-day dates (clamped in non-leap years).
 const maxDayOfMonth = (month: number) => [4, 6, 9, 11].includes(month) ? 30 : month === 2 ? 29 : 31;
 const dayOptions = (max: number) => Array.from({ length: max }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = todayInParaguay;
 
 export function ReminderForm({ initialValue, onSaved, onCancel }: ReminderFormProps) {
   const [name, setName] = useState(initialValue?.name ?? "");
@@ -47,7 +48,7 @@ export function ReminderForm({ initialValue, onSaved, onCancel }: ReminderFormPr
     if (!name.trim() || !startDate || (numericAmount !== null && (!Number.isFinite(numericAmount) || numericAmount < 0)) || !Number.isInteger(lead) || lead < 0 || lead > 30) { setMessage("Completá el nombre, fecha, importe y anticipación con datos válidos."); return; }
     try { validateRecurrenceRule(rule); } catch (error) { setMessage(error instanceof Error ? error.message : "Definí una regla válida."); return; }
     setSaving(true); setMessage("");
-    const draft: ReminderDraft = { name: name.trim(), category: category.trim() || null, amount: numericAmount, currency: numericAmount === null ? null : currency, recurrenceRule: rule, startDate, notifyDaysBefore: lead, timezone: "America/Asuncion" };
+    const draft: ReminderDraft = { name: name.trim(), category: category.trim() || null, amount: numericAmount, currency: numericAmount === null ? null : currency, recurrenceRule: rule, startDate, notifyDaysBefore: lead, timezone: PARAGUAY_TIME_ZONE };
     try {
       if (initialValue) await updateReminder({ ...draft, id: initialValue.id, active } satisfies ReminderUpdate);
       else await createReminder(draft);

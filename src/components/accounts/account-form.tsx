@@ -2,6 +2,7 @@
 
 import { type FormEvent, useEffect, useState } from "react";
 import { PARAGUAYAN_INSTITUTIONS } from "@/lib/finance/institutions";
+import { minorUnitsToDecimal, roundMoneyDraft, roundToMinorUnits } from "@/lib/finance/personal-ledger-decimal";
 import type { AccountType, PersonalAccount } from "@/lib/finance/types";
 import { MoneyInput } from "@/components/ui/money-input";
 import { createClient } from "@/lib/supabase/client";
@@ -37,9 +38,12 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
   const [institution, setInstitution] = useState(initialInstitution.institution);
   const [otherInstitution, setOtherInstitution] = useState(initialInstitution.other);
   const [name, setName] = useState(account?.name ?? "");
-  const [accountNumber, setAccountNumber] = useState(account?.accountNumber ?? "");
+  const [accountNumber, setAccountNumber] = useState(() => {
+    const number = account?.accountNumber ?? "";
+    return account?.accountType === "credit_card" ? number.replace(/\D/g, "").slice(-4) : number;
+  });
   const [currency, setCurrency] = useState<"PYG" | "USD">(account?.currency === "USD" ? "USD" : "PYG");
-  const [openingValue, setOpeningValue] = useState("0");
+  const [openingValue, setOpeningValue] = useState("");
   const [creditLimit, setCreditLimit] = useState(account?.creditLimit ? String(account.creditLimit) : "");
   const [closingDay, setClosingDay] = useState(account?.closingDay ? String(account.closingDay) : "");
   const [dueDay, setDueDay] = useState(account?.dueDay ? String(account.dueDay) : "");
@@ -70,15 +74,26 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
       return;
     }
     const normalizedName = name.trim();
-    const normalizedInstitution = (isCash ? "Efectivo" : institution === "Otro" ? otherInstitution : institution).trim();
-    const numericOpeningValue = Number(openingValue);
+    const normalizedInstitution = (isCash ? account?.institution ?? "Efectivo" : institution === "Otro" ? otherInstitution : institution).trim();
+    const openingUnits = roundToMinorUnits(openingValue || "0", decimals);
+    const maxOpeningUnits = 10n ** BigInt(12 + decimals) - 1n;
+    const normalizedNumber = accountNumber.trim();
     const numericLimit = creditLimit ? Number(creditLimit) : null;
     const closing = closingDay ? Number(closingDay) : null;
     const due = dueDay ? Number(dueDay) : null;
-    if (!normalizedName || !normalizedInstitution || !Number.isFinite(numericOpeningValue) || numericOpeningValue < 0 || (numericLimit !== null && !Number.isFinite(numericLimit))) {
-      setMessage("Completá el nombre, entidad y valor inicial con datos válidos.");
+    if (!normalizedName || !normalizedInstitution || (numericLimit !== null && !Number.isFinite(numericLimit))) {
+      setMessage("Completá el nombre, la entidad y el límite de crédito con datos válidos.");
       return;
     }
+    if (openingUnits === null || openingUnits < 0n || openingUnits > maxOpeningUnits) {
+      setMessage("Ingresá un valor inicial válido, entre cero y un importe de hasta 12 cifras enteras.");
+      return;
+    }
+    if (isCreditCard && normalizedNumber && !/^\d{4}$/.test(normalizedNumber)) {
+      setMessage("Ingresá los últimos 4 dígitos de la tarjeta o dejá el campo vacío.");
+      return;
+    }
+    const numericOpeningValue = Number(minorUnitsToDecimal(openingUnits, decimals));
     if (isCreditCard && (closing === null) !== (due === null)) {
       setMessage("Completá el día de cierre y el de vencimiento, o dejá ambos vacíos.");
       return;
@@ -90,7 +105,7 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
     const details = {
       institution: normalizedInstitution,
       name: normalizedName,
-      account_number: accountNumber.trim() || null,
+      account_number: isCash ? account?.accountNumber ?? null : normalizedNumber || null,
       ...(isCreditCard ? { credit_limit: numericLimit, statement_closing_day: closing, payment_due_day: due, payment_account_id: paymentAccountId || null } : {}),
     };
 
@@ -98,8 +113,8 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
     if (account) {
       ({ error } = await client.from("accounts").update({
         ...details,
-        // Only touch the opening value when the user typed a new one.
-        ...(openingValue !== "0" ? (isCreditCard ? { opening_debt: numericOpeningValue } : { initial_balance: numericOpeningValue }) : {}),
+        ...(isCash ? { institution: account.institution } : {}),
+        ...(openingValue !== "" ? (isCreditCard ? { opening_debt: numericOpeningValue } : { initial_balance: numericOpeningValue }) : {}),
         updated_at: new Date().toISOString(),
       }).eq("id", account.id));
     } else {
@@ -134,7 +149,7 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
       setClosingDay("");
       setDueDay("");
       setPaymentAccountId("");
-      setOpeningValue("0");
+      setOpeningValue("");
     }
     await onCreated?.();
     setMessage(editing ? updatedMessage : createdMessages[accountType]);
@@ -142,17 +157,44 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
 
   const succeeded = message === updatedMessage || Object.values(createdMessages).includes(message);
   const openingLabel = isCreditCard ? (editing ? "Nueva deuda inicial" : "Deuda inicial") : (editing ? "Nuevo saldo inicial" : "Saldo inicial");
+  const openingHint = editing ? "Dejá el campo vacío para conservar el valor inicial. Escribí 0 para cambiarlo a cero." : "Si dejás este campo vacío, se guarda como 0.";
+
+  function changeCurrency(next: "PYG" | "USD") {
+    const nextDecimals = next === "USD" ? 2 : 0;
+    setCurrency(next);
+    setOpeningValue((value) => roundMoneyDraft(value, nextDecimals));
+    setCreditLimit((value) => roundMoneyDraft(value, nextDecimals));
+  }
 
   return <form className="grid gap-5 rounded-2xl border border-border bg-panel p-5 sm:p-6" onSubmit={handleSubmit}>
     <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-signal">{editing ? "Editar" : "Nueva cuenta"}</p><h2 className="mt-2 font-serif text-2xl font-semibold">{editing ? account?.name : "Dónde guardás o debés dinero"}</h2></div>
-    {editing ? null : <fieldset className="grid gap-3"><legend className="text-sm font-semibold">Tipo de cuenta</legend><div className="grid gap-2 sm:grid-cols-3">{accountKinds.map((kind) => <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-border px-3 py-3 text-sm font-semibold has-[:checked]:border-signal has-[:checked]:bg-brand-soft" key={kind.value}><input checked={accountType === kind.value} name="account-type" onChange={() => setAccountType(kind.value)} type="radio" value={kind.value} />{kind.label}</label>)}</div></fieldset>}
+    {editing ? null : <fieldset className="grid gap-3"><legend className="text-sm font-semibold">Tipo de cuenta</legend><div className="grid gap-2 sm:grid-cols-3">{accountKinds.map((kind) => <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-border px-3 py-3 text-sm font-semibold has-[:checked]:border-signal has-[:checked]:bg-brand-soft" key={kind.value}><input checked={accountType === kind.value} name="account-type" onChange={() => { setAccountType(kind.value); setAccountNumber(""); }} type="radio" value={kind.value} />{kind.label}</label>)}</div></fieldset>}
     <div className="grid gap-4 sm:grid-cols-2">
       <label className="grid gap-2 text-sm font-semibold" htmlFor="account-name">Nombre<input className={inputClass} id="account-name" onChange={(event) => setName(event.target.value)} placeholder={isCreditCard ? "Ej.: Visa" : "Ej.: Efectivo"} required value={name} /></label>
       {isCash ? null : <label className="grid gap-2 text-sm font-semibold" htmlFor="account-institution">Entidad<select className={inputClass} id="account-institution" onChange={(event) => setInstitution(event.target.value)} value={institution}>{PARAGUAYAN_INSTITUTIONS.map((item) => <option key={item} value={item}>{item}</option>)}<option value="Otro">Otro</option></select></label>}
       {!isCash && institution === "Otro" ? <label className="grid gap-2 text-sm font-semibold sm:col-span-2" htmlFor="account-other-institution">Nombre de otra entidad<input className={inputClass} id="account-other-institution" onChange={(event) => setOtherInstitution(event.target.value)} placeholder="Ej.: Cooperativa local" required value={otherInstitution} /></label> : null}
-      {isCash ? null : <label className="grid gap-2 text-sm font-semibold" htmlFor="account-number">{isCreditCard ? "Número de tarjeta o cuenta" : "Número de cuenta"} <span className="font-normal text-muted">(opcional)</span><input autoComplete="off" className={inputClass} id="account-number" inputMode="numeric" onChange={(event) => setAccountNumber(event.target.value)} placeholder={isCreditCard ? "Últimos 4 dígitos alcanzan" : "Ej.: 1234567"} value={accountNumber} /></label>}
-      <label className="grid gap-2 text-sm font-semibold" htmlFor="account-currency">Moneda<select className={`${inputClass} disabled:opacity-60`} disabled={editing} id="account-currency" onChange={(event) => setCurrency(event.target.value as "PYG" | "USD")} value={currency}><option value="PYG">Guaraníes (PYG)</option><option value="USD">Dólares (USD)</option></select></label>
-      <label className="grid gap-2 text-sm font-semibold" htmlFor="account-opening-value">{openingLabel}<MoneyInput className={inputClass} decimals={decimals} id="account-opening-value" onChange={setOpeningValue} value={openingValue} /></label>
+      {isCash ? null : <label className="grid gap-2 text-sm font-semibold" htmlFor="account-number">
+        {isCreditCard ? "Últimos 4 dígitos" : "Número de cuenta"} <span className="font-normal text-muted">(opcional)</span>
+        <input
+          autoComplete="off"
+          className={inputClass}
+          id="account-number"
+          inputMode="numeric"
+          maxLength={isCreditCard ? 4 : undefined}
+          onChange={(event) => setAccountNumber(isCreditCard ? event.target.value.replace(/\D/g, "").slice(0, 4) : event.target.value)}
+          onPaste={isCreditCard ? (event) => {
+            const digits = event.clipboardData.getData("text").replace(/\D/g, "");
+            if (digits.length > 4) {
+              event.preventDefault();
+              setAccountNumber(digits.slice(-4));
+            }
+          } : undefined}
+          placeholder={isCreditCard ? "Ej.: 1234" : "Ej.: 1234567"}
+          value={accountNumber}
+        />
+      </label>}
+      <label className="grid gap-2 text-sm font-semibold" htmlFor="account-currency">Moneda<select className={`${inputClass} disabled:opacity-60`} disabled={editing} id="account-currency" onChange={(event) => changeCurrency(event.target.value as "PYG" | "USD")} value={currency}><option value="PYG">Guaraníes (PYG)</option><option value="USD">Dólares (USD)</option></select></label>
+      <label className="grid gap-2 text-sm font-semibold" htmlFor="account-opening-value">{openingLabel}<MoneyInput aria-describedby="account-opening-hint" className={inputClass} decimals={decimals} id="account-opening-value" onChange={setOpeningValue} value={openingValue} /></label>
       {isCreditCard ? <>
         <label className="grid gap-2 text-sm font-semibold" htmlFor="account-credit-limit">Límite de crédito <span className="font-normal text-muted">(opcional)</span><MoneyInput className={inputClass} decimals={decimals} id="account-credit-limit" onChange={setCreditLimit} value={creditLimit} /></label>
         <label className="grid gap-2 text-sm font-semibold" htmlFor="account-closing-day">Día de cierre <span className="font-normal text-muted">(opcional)</span><select className={inputClass} id="account-closing-day" onChange={(event) => setClosingDay(event.target.value)} value={closingDay}><option value="">Sin definir</option>{dayOptions}</select></label>
@@ -160,7 +202,7 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
         <label className="grid gap-2 text-sm font-semibold sm:col-span-2" htmlFor="account-payment-account">Se paga desde <span className="font-normal text-muted">(opcional)</span><select className={inputClass} id="account-payment-account" onChange={(event) => setPaymentAccountId(event.target.value)} value={paymentAccountId}><option value="">Sin vincular</option>{paymentChoices.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.institution} · {candidate.name}</option>)}</select></label>
       </> : null}
     </div>
-    {editing && openingValue === "0" ? <p className="text-xs text-muted">Dejá {isCreditCard ? "la deuda" : "el saldo"} inicial en 0 para no modificarlo.</p> : null}
+    <p className="text-xs text-muted" id="account-opening-hint">{openingHint}</p>
     {!isOnline ? <p aria-live="polite" className="text-danger">{editing ? "Necesitás conexión para guardar los cambios" : "Necesitás conexión para crear una cuenta"}</p> : null}
     {message ? <p aria-live="polite" className={succeeded ? "text-signal" : "text-danger"}>{message}</p> : null}
     <div className="flex flex-wrap gap-3">

@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 
 import { ReminderCard } from "@/components/reminders/reminder-card";
 import { ReminderForm } from "@/components/reminders/reminder-form";
+import { todayInParaguay } from "@/lib/finance/local-date";
 import { deleteReminder, loadReminders, postponeReminderOccurrence, resolveReminderOccurrence } from "@/lib/reminders/repository";
 import type { Reminder, ReminderOccurrenceStatus, ReminderWithOccurrence } from "@/lib/reminders/types";
 
@@ -14,7 +15,7 @@ export function RemindersContent({ initialReminders }: RemindersContentProps) {
   const [editing, setEditing] = useState<Reminder | null | "new">(null);
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayInParaguay();
 
   const refresh = useCallback(async () => {
     setRefreshing(true); setError("");

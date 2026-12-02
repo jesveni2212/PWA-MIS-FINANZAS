@@ -7,6 +7,7 @@ import { calculateBenefitPreview, findMatchingBenefit } from "@/lib/benefits/mat
 import { createPersonalBenefit, disablePersonalBenefit, duplicatePersonalBenefit, loadPersonalBenefits, personalBenefitSaveError, updatePersonalBenefit } from "@/lib/benefits/repository";
 import type { BenefitMatchInput, BenefitPreview, PersonalBenefit, PersonalBenefitDraft } from "@/lib/benefits/types";
 import { useOptionalPersonalFinance } from "@/components/finance/personal-finance-provider";
+import { todayInParaguay } from "@/lib/finance/local-date";
 import type { PersonalTransaction } from "@/lib/finance/types";
 import { readBenefitsCache, writeBenefitsCache } from "@/lib/offline/storage";
 
@@ -37,8 +38,7 @@ type BenefitsState = Pick<PersonalBenefitsContextValue, "benefits" | "freshness"
 const PersonalBenefitsContext = createContext<PersonalBenefitsContextValue | null>(null);
 
 function currentPeriodStart(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+  return `${todayInParaguay().slice(0, 7)}-01`;
 }
 
 function online(): boolean {

@@ -3,13 +3,13 @@
 import { FormEvent, useMemo, useState } from "react";
 import { useOptionalPersonalBenefits } from "@/components/benefits/personal-benefits-provider";
 import { usePersonalFinance } from "@/components/finance/personal-finance-provider";
-import { InvoiceScanner } from "@/components/movements/invoice-scanner";
 import { PurchaseItemEditor } from "@/components/movements/purchase-item-editor";
 import { MoneyInput } from "@/components/ui/money-input";
 import { MoneyValue } from "@/components/ui/money-value";
 import { accountLabel } from "@/lib/finance/card-cycle";
+import { todayInParaguay } from "@/lib/finance/local-date";
+import { minorUnitsToDecimal, purchaseQuantityInThousandths, quantityError, roundMoneyDraft, roundToMinorUnits } from "@/lib/finance/personal-ledger-decimal";
 import { findMatchingBenefit } from "@/lib/benefits/matching";
-import type { ScannedInvoice } from "@/lib/finance/invoice-scan";
 import type { BenefitMatchInput, BenefitPreview, PersonalBenefit } from "@/lib/benefits/types";
 import type { OperationType, PersonalAccount, PersonalTransactionDraft, PurchaseItemDraft } from "@/lib/finance/types";
 
@@ -86,23 +86,17 @@ export function OperationForm({ accounts, initialOperationType, initialAccountId
   const initialType = initialOperationType && operationTypes.includes(initialOperationType) ? initialOperationType : "expense";
   const [source, setSource] = useState(() => presetCard ? (initialType === "card_purchase" ? presetCard.id : initialType === "card_payment" ? presetCard.paymentAccountId ?? "" : "") : "");
   const [destination, setDestination] = useState(() => presetCard && initialType === "card_payment" ? presetCard.id : ""); const [amount, setAmount] = useState("");
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10)); const [category, setCategory] = useState(""); const [note, setNote] = useState(""); const [merchant, setMerchant] = useState("");
+  const [date, setDate] = useState(() => todayInParaguay()); const [category, setCategory] = useState(""); const [note, setNote] = useState(""); const [merchant, setMerchant] = useState("");
   const [items, setItems] = useState<PurchaseItemDraft[]>([]); const [message, setMessage] = useState(""); const [benefitsStale, setBenefitsStale] = useState(false); const [saving, setSaving] = useState(false);
   const available = useMemo(() => accounts.filter((account) => account.accountType !== "credit_card"), [accounts]);
   const cards = useMemo(() => accounts.filter((account) => account.accountType === "credit_card"), [accounts]);
   const selectedCard = useMemo(() => cards.find((account) => account.id === source) ?? null, [cards, source]);
   const amountAccount = accounts.find((account) => account.id === (operationType === "income" ? destination : source));
-  const amountDecimals = amountAccount?.currency === "USD" ? 2 : 0;
+  const currency = amountAccount?.currency === "USD" ? "USD" : "PYG";
+  const amountDecimals = currency === "USD" ? 2 : 0;
   const categoryNeeded = operationType === "income" || operationType === "expense" || operationType === "card_purchase";
   const purchase = operationType === "expense" || operationType === "card_purchase";
   const supermarket = purchase && /super/.test(category.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase());
-  function applyScan(invoice: ScannedInvoice) {
-    setItems(invoice.items.map((item) => ({ description: item.description, quantity: String(item.quantity), unitPrice: String(item.unitPrice) })));
-    if (invoice.merchant && !merchant.trim()) setMerchant(invoice.merchant);
-    if (invoice.occurredOn) setDate(invoice.occurredOn);
-    const itemsTotal = invoice.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
-    if (!amount) setAmount(String(Math.round(invoice.total ?? itemsTotal)));
-  }
   const benefitInput = useMemo<BenefitMatchInput | null>(() => {
     const numericAmount = Number(amount);
     const trimmedMerchant = merchant.trim();
@@ -119,11 +113,43 @@ export function OperationForm({ accounts, initialOperationType, initialAccountId
     {label}<select className="rounded-xl border border-border bg-surface px-4 py-3" id={`operation-${label}`} value={value} onChange={(event) => change(event.target.value)}><option value="">Seleccioná una cuenta</option>{options.map((account) => <option key={account.id} value={account.id}>{accountLabel(account)}</option>)}</select>
   </label>;
 
+  function changeAmountAccount(accountId: string) {
+    const changeAccount = operationType === "income" ? setDestination : setSource;
+    changeAccount(accountId);
+    const account = accounts.find((candidate) => candidate.id === accountId);
+    if (!account) return;
+
+    const decimals = account.currency === "USD" ? 2 : 0;
+    setAmount((value) => roundMoneyDraft(value, decimals));
+    setItems((current) => current.map((item) => ({ ...item, unitPrice: roundMoneyDraft(item.unitPrice, decimals) })));
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); const numericAmount = Number(amount);
-    if (!Number.isFinite(numericAmount) || numericAmount <= 0 || !date) { setMessage(saveError); return; }
+    event.preventDefault();
+    const amountUnits = roundToMinorUnits(amount, amountDecimals);
+    const maxMoneyUnits = 10n ** BigInt(12 + amountDecimals) - 1n;
+    if (amountUnits === null || amountUnits <= 0n || amountUnits > maxMoneyUnits || !date) {
+      setMessage(saveError);
+      return;
+    }
+    const normalizedItems: PurchaseItemDraft[] = [];
+    if (purchase) {
+      for (const item of items) {
+        if (purchaseQuantityInThousandths(item.quantity) === null) {
+          setMessage(quantityError);
+          return;
+        }
+        const unitPrice = roundToMinorUnits(item.unitPrice || "0", amountDecimals);
+        if (unitPrice === null || unitPrice < 0n || unitPrice > maxMoneyUnits) {
+          setMessage("Revisá los precios unitarios de los ítems de compra.");
+          return;
+        }
+        normalizedItems.push({ ...item, unitPrice: minorUnitsToDecimal(unitPrice, amountDecimals) });
+      }
+    }
+
     setSaving(true); setMessage(""); setBenefitsStale(false);
-    const draft: PersonalTransactionDraft = { operationType, sourceAccountId: operationType === "income" ? null : source || null, destinationAccountId: operationType === "expense" || operationType === "card_purchase" ? null : destination || null, amount: numericAmount, occurredOn: date, category: categoryNeeded ? category.trim() || null : null, note: note.trim() || null, merchant: purchase ? merchant.trim() || null : null, ...(purchase ? { items } : {}) };
+    const draft: PersonalTransactionDraft = { operationType, sourceAccountId: operationType === "income" ? null : source || null, destinationAccountId: operationType === "expense" || operationType === "card_purchase" ? null : destination || null, amount: Number(minorUnitsToDecimal(amountUnits, amountDecimals)), occurredOn: date, category: categoryNeeded ? category.trim() || null : null, note: note.trim() || null, merchant: purchase ? merchant.trim() || null : null, ...(purchase ? { items: normalizedItems } : {}) };
     try {
       await recordTransaction(draft, accounts);
       let refreshFailed = false;
@@ -131,7 +157,7 @@ export function OperationForm({ accounts, initialOperationType, initialAccountId
         try { await personalBenefits.refresh(); }
         catch { refreshFailed = true; }
       }
-      setSource(""); setDestination(""); setAmount(""); setDate(new Date().toISOString().slice(0, 10)); setCategory(""); setNote(""); setMerchant(""); setItems([]);
+      setSource(""); setDestination(""); setAmount(""); setDate(todayInParaguay()); setCategory(""); setNote(""); setMerchant(""); setItems([]);
       setBenefitsStale(refreshFailed); setMessage("Operación guardada.");
     } catch (error) { setMessage(error instanceof Error && error.message ? error.message : saveError); }
     finally { setSaving(false); }
@@ -142,16 +168,16 @@ export function OperationForm({ accounts, initialOperationType, initialAccountId
   return <form className="grid gap-5 rounded-2xl border border-border bg-background/60 p-5" onSubmit={submit}>
     <h2 className="text-xl font-bold">Registrar operación</h2>
     <label className="grid gap-2 text-sm font-semibold" htmlFor="operation-type">Tipo de operación<select className="rounded-xl border border-border bg-surface px-4 py-3" id="operation-type" value={operationType} onChange={(event) => { setOperationType(event.target.value as OperationType); setSource(""); setDestination(""); }}>{operationTypes.map((type) => <option key={type} value={type}>{labels[type]}</option>)}</select></label>
-    {operationType === "income" && select(destinationLabel, destination, setDestination, available)}
-    {(operationType === "expense" || operationType === "transfer" || operationType === "card_payment") && select(sourceLabel, source, setSource, available)}
+    {operationType === "income" && select(destinationLabel, destination, changeAmountAccount, available)}
+    {(operationType === "expense" || operationType === "transfer" || operationType === "card_payment") && select(sourceLabel, source, changeAmountAccount, available)}
     {operationType === "transfer" && select(destinationLabel, destination, setDestination, available)}
-    {operationType === "card_purchase" && select("Tarjeta de crédito", source, setSource, cards)}
+    {operationType === "card_purchase" && select("Tarjeta de crédito", source, changeAmountAccount, cards)}
     {operationType === "card_payment" && select(destinationLabel, destination, setDestination, cards)}
     <label className="grid gap-2 text-sm font-semibold" htmlFor="operation-amount">Importe<MoneyInput className="rounded-xl border border-border bg-surface px-4 py-3" decimals={amountDecimals} id="operation-amount" onChange={setAmount} value={amount} /></label>
     {categoryNeeded && <label className="grid gap-2 text-sm font-semibold" htmlFor="operation-category">Categoría<input className="rounded-xl border border-border bg-surface px-4 py-3" id="operation-category" value={category} onChange={(event) => setCategory(event.target.value)} /></label>}
     <label className="grid gap-2 text-sm font-semibold" htmlFor="operation-date">Fecha<input className="rounded-xl border border-border bg-surface px-4 py-3" id="operation-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
     <label className="grid gap-2 text-sm font-semibold" htmlFor="operation-note">Nota <span className="font-normal text-muted">(opcional)</span><textarea className="min-h-24 rounded-xl border border-border bg-surface px-4 py-3" id="operation-note" value={note} onChange={(event) => setNote(event.target.value)} /></label>
-    {purchase && <><label className="grid gap-2 text-sm font-semibold" htmlFor="operation-merchant">Comercio <span className="font-normal text-muted">(opcional)</span><input className="rounded-xl border border-border bg-surface px-4 py-3" id="operation-merchant" value={merchant} onChange={(event) => setMerchant(event.target.value)} /></label>{benefitEvaluation ? benefitEvaluation.benefit && benefitEvaluation.preview ? <BenefitPreviewResult benefit={benefitEvaluation.benefit} preview={benefitEvaluation.preview} rulesAreCached={benefitEvaluation.rulesAreCached} /> : <BenefitNoMatch /> : null}<PurchaseItemEditor amount={Number.isFinite(Number(amount)) ? Number(amount) : 0} extraActions={supermarket ? <InvoiceScanner onScanned={applyScan} /> : undefined} items={items} onChange={setItems} productMode={supermarket} /></>}
+    {purchase && <><label className="grid gap-2 text-sm font-semibold" htmlFor="operation-merchant">Comercio <span className="font-normal text-muted">(opcional)</span><input className="rounded-xl border border-border bg-surface px-4 py-3" id="operation-merchant" value={merchant} onChange={(event) => setMerchant(event.target.value)} /></label>{benefitEvaluation ? benefitEvaluation.benefit && benefitEvaluation.preview ? <BenefitPreviewResult benefit={benefitEvaluation.benefit} preview={benefitEvaluation.preview} rulesAreCached={benefitEvaluation.rulesAreCached} /> : <BenefitNoMatch /> : null}<PurchaseItemEditor amount={amount} currency={currency} items={items} onChange={setItems} productMode={supermarket} /></>}
     {message && <p aria-live="polite">{message}</p>}
     {benefitsStale ? <p className="text-sm text-muted" role="status">La operación se guardó, pero el resumen de beneficios puede estar desactualizado.</p> : null}
     <button className="w-fit rounded-xl bg-brand px-5 py-3 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-70" disabled={saving} type="submit">{saving ? "Guardando…" : "Guardar operación"}</button>

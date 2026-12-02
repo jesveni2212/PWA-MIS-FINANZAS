@@ -176,14 +176,55 @@ describe("OperationForm", () => {
     expect(screen.getByLabelText("Cuenta de destino disponible")).toBeInTheDocument();
     expect(screen.queryByLabelText("Cuenta de origen disponible")).not.toBeInTheDocument();
   });
-  it("switches to product-by-product entry with invoice scanning for supermarket categories", () => {
+  it("switches to product-by-product entry for supermarket categories", () => {
     render(<OperationForm accounts={accounts} initialOperationType="expense" />);
     expect(screen.getByRole("button", { name: "Añadir ítem" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Escanear factura" })).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Categoría"), { target: { value: "Súper" } });
 
     expect(screen.getByRole("button", { name: "Añadir producto" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Escanear factura" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Escanear factura" })).not.toBeInTheDocument();
+  });
+});
+
+describe("OperationForm currency and quantities", () => {
+  const dollarAccount = { ...accounts[0], id: "usd-1", currency: "USD" };
+
+  it("rounds the amount and item prices when switching from USD to PYG", async () => {
+    recordTransaction.mockResolvedValue(undefined);
+    render(<OperationForm accounts={[...accounts, dollarAccount]} />);
+    const source = screen.getByLabelText("Cuenta de origen disponible");
+    fireEvent.change(source, { target: { value: "usd-1" } });
+    fireEvent.change(screen.getByLabelText("Importe"), { target: { value: "2,50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Añadir ítem" }));
+    fireEvent.change(screen.getByLabelText("Descripción del ítem 1"), { target: { value: "Pan" } });
+    fireEvent.change(screen.getByLabelText("Cantidad del ítem 1"), { target: { value: "1" } });
+    const price = screen.getByLabelText("Precio unitario del ítem 1");
+    fireEvent.change(price, { target: { value: "2,50" } });
+
+    fireEvent.change(source, { target: { value: "bank-1" } });
+    expect(screen.getByLabelText("Importe")).toHaveValue("3");
+    expect(price).toHaveValue("3");
+    fireEvent.click(screen.getByRole("button", { name: "Guardar operación" }));
+
+    await waitFor(() => expect(recordTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 3, items: [{ description: "Pan", quantity: "1", unitPrice: "3" }] }),
+      expect.any(Array),
+    ));
+  });
+
+  it("rejects a quantity with more than three decimals on submit", async () => {
+    recordTransaction.mockResolvedValue(undefined);
+    render(<OperationForm accounts={[...accounts, dollarAccount]} />);
+    fireEvent.change(screen.getByLabelText("Cuenta de origen disponible"), { target: { value: "usd-1" } });
+    fireEvent.change(screen.getByLabelText("Importe"), { target: { value: "12,34" } });
+    fireEvent.click(screen.getByRole("button", { name: "Añadir ítem" }));
+    fireEvent.change(screen.getByLabelText("Descripción del ítem 1"), { target: { value: "Pan" } });
+    fireEvent.change(screen.getByLabelText("Cantidad del ítem 1"), { target: { value: "0.1234" } });
+    fireEvent.change(screen.getByLabelText("Precio unitario del ítem 1"), { target: { value: "100" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Guardar operación" }).closest("form")!);
+
+    expect(await screen.findByText(/3 decimales/i)).toBeInTheDocument();
+    expect(recordTransaction).not.toHaveBeenCalled();
   });
 });

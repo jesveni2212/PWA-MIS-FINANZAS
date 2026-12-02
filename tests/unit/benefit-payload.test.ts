@@ -111,6 +111,7 @@ describe("benefit repositories", () => {
       p_account_id: "card-1", p_merchant_name: "Supermercado", p_aliases: ["Super"], p_weekdays: [1, 3],
       p_valid_from: "2026-09-01", p_valid_until: "2026-09-30", p_rate_bps: 2500, p_purchase_cap: "1.005",
       p_currency: "USD", p_channel: "all", p_conditions: null, p_source_url: null, p_status: "draft",
+      p_payment_methods: null,
     };
     expect(rpc).toHaveBeenLastCalledWith("create_personal_benefit", args);
     await createPersonalBenefit({ ...draft, merchantAliases: [] });
@@ -121,6 +122,38 @@ describe("benefit repositories", () => {
     expect(rpc).toHaveBeenLastCalledWith("duplicate_personal_benefit", { p_benefit_id: "benefit-1", p_valid_from: "2026-10-01", p_valid_until: "2026-10-31" });
     await disablePersonalBenefit("benefit-1");
     expect(rpc).toHaveBeenLastCalledWith("disable_personal_benefit", { p_benefit_id: "benefit-1" });
+  });
+
+  it("creates the benefit and its methods with one RPC", async () => {
+    rpc.mockResolvedValue({ data: "benefit-new", error: null });
+    await expect(createPersonalBenefit({ ...draft, paymentMethods: ["qr"] })).resolves.toBe("benefit-new");
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("create_personal_benefit", expect.objectContaining({
+      p_payment_methods: ["qr"], p_purchase_cap: "1.005",
+    }));
+  });
+
+  it("clears methods with an empty array in the same update RPC", async () => {
+    rpc.mockResolvedValue({ data: null, error: null });
+    await updatePersonalBenefit("benefit-1", { ...draft, paymentMethods: [] });
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("update_personal_benefit", expect.objectContaining({
+      p_benefit_id: "benefit-1", p_payment_methods: [],
+    }));
+  });
+
+  it("signals that omitted methods should be preserved", async () => {
+    rpc.mockResolvedValue({ data: null, error: null });
+    await updatePersonalBenefit("benefit-1", draft);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("update_personal_benefit", expect.objectContaining({
+      p_benefit_id: "benefit-1", p_payment_methods: null,
+    }));
+  });
+
+  it("propagates rejection of the single atomic save", async () => {
+    rpc.mockResolvedValue({ data: null, error: { code: "22023" } });
+    await expect(createPersonalBenefit({ ...draft, paymentMethods: ["qr"] })).rejects.toThrow(personalBenefitSaveError);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("create_personal_benefit", expect.objectContaining({
+      p_payment_methods: ["qr"],
+    }));
   });
 
   it("rejects weekly create/update drafts with the stable save error before contacting Supabase", async () => {

@@ -1,3 +1,4 @@
+import { calculateCardStatementAmount } from "@/lib/finance/card-cycle";
 import { parsePersonalLedgerPayload, personalLedgerLoadError } from "@/lib/finance/ledger-payload";
 import { createClient } from "@/lib/supabase/client";
 import type {
@@ -78,6 +79,48 @@ export async function loadPersonalLedger(): Promise<PersonalLedger> {
   } catch {
     throw new Error(personalLedgerLoadError);
   }
+}
+
+export async function loadCardStatementAmount(
+  card: Pick<PersonalAccount, "id" | "spaceId" | "closingDay">,
+  lastClosing: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const client = createClient();
+  const loadBalance = () => client.from("personal_account_balances")
+    .select("current_balance::text,statement_closing_day")
+    .eq("space_id", card.spaceId)
+    .eq("id", card.id)
+    .abortSignal(signal)
+    .maybeSingle();
+  const { data: balance, error: balanceError } = await loadBalance();
+  if (balanceError || !balance || balance.statement_closing_day !== card.closingDay) return null;
+
+  const purchases: string[] = [];
+  let lastId: string | null = null;
+  while (!signal.aborted) {
+    const query = client.from("personal_transactions")
+      .select("id,amount::text")
+      .eq("personal_space_id", card.spaceId)
+      .eq("operation_type", "card_purchase")
+      .eq("source_account_id", card.id)
+      .gt("occurred_on", lastClosing)
+      .order("id")
+      .limit(200);
+    if (lastId !== null) query.gt("id", lastId);
+    const { data, error } = await query.abortSignal(signal);
+    if (error || !data) return null;
+    // A short page may reflect the API row cap. Stop only on an empty page.
+    if (data.length === 0) {
+      // A concurrent write may have changed the debt while reading the pages.
+      const { data: latest, error: latestError } = await loadBalance();
+      if (latestError || latest?.current_balance !== balance.current_balance || latest?.statement_closing_day !== card.closingDay) return null;
+      return calculateCardStatementAmount(balance.current_balance, purchases);
+    }
+    for (const row of data) purchases.push(row.amount);
+    lastId = data[data.length - 1].id;
+  }
+  return null;
 }
 
 export async function recordPersonalTransaction(draft: PersonalTransactionDraft, accounts: PersonalAccount[]): Promise<string> {

@@ -1,10 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { MoneyValue } from "@/components/ui/money-value";
 import { accountLabel, daysUntil, type CardCycle } from "@/lib/finance/card-cycle";
+import { formatMoneyInput } from "@/lib/finance/money";
+import { loadCardStatementAmount } from "@/lib/finance/personal-ledger";
+import { roundMoneyDraft } from "@/lib/finance/personal-ledger-decimal";
 import type { PersonalAccount } from "@/lib/finance/types";
 
 type AccountCardProps = {
@@ -13,6 +16,8 @@ type AccountCardProps = {
   /** Statement cycle for credit cards with closing and due days configured. */
   cycle?: CardCycle | null;
   today?: string;
+  statementRevision?: string | null;
+  reminderLocked?: boolean;
   paymentAccount?: PersonalAccount | null;
   actionMessage?: string;
   onEdit?: () => void;
@@ -23,23 +28,68 @@ type AccountCardProps = {
 const formatDay = (iso: string) => new Date(`${iso}T00:00:00.000Z`).toLocaleDateString("es-PY", { day: "numeric", month: "long", timeZone: "UTC" });
 const buttonClass = "rounded-lg border border-border px-3 py-1.5 text-sm font-semibold hover:border-signal";
 
-export function AccountCard({ account, hidden, cycle, today, paymentAccount, actionMessage, onEdit, onDelete, onCreateReminder }: AccountCardProps) {
+export function AccountCard({
+  account, hidden, cycle, today, statementRevision, reminderLocked, paymentAccount, actionMessage, onEdit, onDelete, onCreateReminder,
+}: AccountCardProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [connection, setConnection] = useState({ online: true, revision: 0 });
+  const [statement, setStatement] = useState<{ key: string; amount: string | null } | null>(null);
+  const { id, spaceId, closingDay } = account;
+  const lastClosing = cycle?.lastClosing;
+  const statementKey = JSON.stringify([id, spaceId, closingDay, lastClosing, statementRevision, connection.revision]);
+
+  useEffect(() => {
+    const updateConnection = () => setConnection((previous) => ({
+      online: navigator.onLine !== false,
+      revision: previous.revision + 1,
+    }));
+    const events = ["online", "offline", "focus"];
+    for (const event of events) window.addEventListener(event, updateConnection);
+    if (navigator.onLine === false) updateConnection();
+    return () => {
+      for (const event of events) window.removeEventListener(event, updateConnection);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!lastClosing || !connection.online || navigator.onLine === false) return;
+
+    const controller = new AbortController();
+    async function load(closing: string) {
+      const amount = await loadCardStatementAmount({ id, spaceId, closingDay }, closing, controller.signal).catch(() => null);
+      if (!controller.signal.aborted) setStatement({ key: statementKey, amount });
+    }
+    void load(lastClosing);
+    return () => controller.abort();
+  }, [closingDay, connection.online, id, lastClosing, spaceId, statementKey]);
+
+  const statementLoading = connection.online && statement?.key !== statementKey;
+  const amountToPay = connection.online && statement?.key === statementKey ? statement.amount : null;
+  const statementAmount = amountToPay === null ? null : roundMoneyDraft(amountToPay, account.currency === "PYG" ? 0 : 2);
   const isCreditCard = account.accountType === "credit_card";
   const label = isCreditCard ? "Tarjeta de crédito" : account.accountType === "cash" ? "Efectivo disponible" : "Cuenta disponible";
   const daysToDue = cycle && today ? daysUntil(cycle.dueDate, today) : null;
-  const dueSoon = daysToDue !== null && daysToDue <= 5 && (cycle?.amountToPay ?? 0) > 0;
+  const dueSoon = daysToDue !== null && daysToDue <= 5 && amountToPay !== null && amountToPay !== "0.00";
+  const cardDigits = account.accountNumber?.replace(/\D/g, "").slice(-4);
+  const shownNumber = isCreditCard ? cardDigits && `•••• ${cardDigits}` : account.accountNumber;
   const cardLink = (type: "card_purchase" | "card_payment") => `/movimientos?tipo=${type}&cuenta=${account.id}`;
 
   return <article className="flex min-h-36 flex-col justify-between gap-4 rounded-2xl border border-border bg-panel-raised p-5 shadow-lg shadow-black/10">
-    <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">{label}</p><h3 className="mt-2 text-lg font-semibold">{account.accountType === "cash" ? account.name : `${account.institution} · ${account.name}`}</h3>{account.accountNumber ? <p className="mt-1 text-sm text-muted">N.º {account.accountNumber}</p> : null}</div><span className={isCreditCard ? "rounded-full bg-danger/15 px-2 py-1 text-xs font-semibold text-danger" : "rounded-full bg-brand-soft px-2 py-1 text-xs font-semibold text-signal"}>{isCreditCard ? "Deuda" : "Disponible"}</span></div>
+    <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">{label}</p><h3 className="mt-2 text-lg font-semibold">{account.accountType === "cash" ? account.name : `${account.institution} · ${account.name}`}</h3>{shownNumber ? <p className="mt-1 text-sm text-muted">N.º {shownNumber}</p> : null}</div><span className={isCreditCard ? "rounded-full bg-danger/15 px-2 py-1 text-xs font-semibold text-danger" : "rounded-full bg-brand-soft px-2 py-1 text-xs font-semibold text-signal"}>{isCreditCard ? "Deuda" : "Disponible"}</span></div>
     <div className="flex items-end justify-between gap-3"><p className="text-sm text-muted">{isCreditCard ? "Por pagar" : "Saldo actual"}</p><MoneyValue amount={account.currentBalance} className="text-xl font-semibold tracking-tight" currency={account.currency} hidden={hidden} /></div>
     {isCreditCard ? <div className="grid gap-1 text-sm text-muted">
       {account.creditLimit ? <p className="flex justify-between gap-3"><span>Disponible para gastar</span><MoneyValue amount={Math.max(0, account.creditLimit - account.currentBalance)} currency={account.currency} hidden={hidden} /></p> : null}
       {paymentAccount ? <p>Se paga desde {accountLabel(paymentAccount)}</p> : null}
       {cycle ? <>
         <p>Cierra el {formatDay(cycle.nextClosing)} · vence el {formatDay(cycle.dueDate)}</p>
-        <p className={dueSoon ? "font-semibold text-danger" : undefined} role={dueSoon ? "status" : undefined}>Pagá <MoneyValue amount={cycle.amountToPay} currency={account.currency} hidden={hidden} /> antes del {formatDay(cycle.dueDate)}{daysToDue !== null && daysToDue >= 0 ? ` (${daysToDue === 0 ? "vence hoy" : `faltan ${daysToDue} d.`})` : ""} para evitar intereses.</p>
+        {statementAmount === null ? (
+          <p role="status">{statementLoading ? "Calculando el importe del extracto…" : "No pudimos calcular el importe del extracto."}</p>
+        ) : (
+          <p className={dueSoon ? "font-semibold text-danger" : undefined} role={dueSoon ? "status" : undefined}>
+            Pagá {hidden ? <span aria-label="Saldo oculto">••••••</span> : <span>{account.currency} {formatMoneyInput(statementAmount)}</span>} antes del {formatDay(cycle.dueDate)}
+            {daysToDue !== null && daysToDue >= 0 ? ` (${daysToDue === 0 ? "vence hoy" : `faltan ${daysToDue} d.`})` : ""} para evitar intereses.
+          </p>
+        )}
       </> : <p>Configurá cierre y vencimiento para ver cuánto y cuándo pagar.</p>}
     </div> : null}
     {actionMessage ? <p aria-live="polite" className="text-sm text-signal">{actionMessage}</p> : null}
@@ -47,11 +97,12 @@ export function AccountCard({ account, hidden, cycle, today, paymentAccount, act
       {isCreditCard ? <>
         <Link className={buttonClass} href={cardLink("card_purchase")}>Registrar gasto</Link>
         {account.currentBalance > 0 ? <Link className={buttonClass} href={cardLink("card_payment")}>Pagar</Link> : null}
-        {cycle && onCreateReminder ? <button className={buttonClass} onClick={() => void onCreateReminder()} type="button">Recordarme el pago</button> : null}
+        {cycle && onCreateReminder ? <button className={`${buttonClass} disabled:opacity-60`} disabled={reminderLocked} onClick={() => void onCreateReminder()} type="button">Recordarme el pago</button> : null}
       </> : null}
       {onEdit ? <button className={buttonClass} onClick={onEdit} type="button">Editar</button> : null}
       {onDelete && !confirmingDelete ? <button className={`${buttonClass} text-danger`} onClick={() => setConfirmingDelete(true)} type="button">Eliminar</button> : null}
       {onDelete && confirmingDelete ? <>
+        <p className="w-full text-sm text-danger" role="status">Esta eliminación no se puede deshacer. Los movimientos pendientes de sincronizar en otros dispositivos pueden quedar sin cuenta.</p>
         <button className={`${buttonClass} bg-danger/15 text-danger`} onClick={() => { setConfirmingDelete(false); void onDelete(); }} type="button">Confirmar eliminación</button>
         <button className={buttonClass} onClick={() => setConfirmingDelete(false)} type="button">Cancelar</button>
       </> : null}

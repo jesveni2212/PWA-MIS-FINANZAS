@@ -9,7 +9,7 @@ function nullableText(value: string | null): string | null {
 }
 
 function draftArguments(draft: PersonalBenefitDraft) {
-  // The first-version create/update RPCs support monthly rules only.
+  // The create/update RPCs support monthly rules only.
   if (draft.recurrence !== "monthly"
     || !Number.isSafeInteger(draft.rateBps) || draft.rateBps < 1 || draft.rateBps > 10_000
     || !Number.isFinite(draft.purchaseCap) || draft.purchaseCap <= 0 || draft.purchaseCap > 999_999_999_999.99) {
@@ -32,6 +32,7 @@ function draftArguments(draft: PersonalBenefitDraft) {
     p_conditions: nullableText(draft.conditions),
     p_source_url: nullableText(draft.sourceUrl),
     p_status: draft.status ?? "draft",
+    p_payment_methods: draft.paymentMethods ?? null,
   };
 }
 
@@ -56,20 +57,12 @@ async function mutate(name: string, args: Record<string, unknown>, returnsId: bo
   }
 }
 
-async function savePaymentMethods(id: string, draft: PersonalBenefitDraft): Promise<void> {
-  if (!draft.paymentMethods) return;
-  await mutate("set_personal_benefit_payment_methods", { p_benefit_id: id, p_methods: draft.paymentMethods }, false);
-}
-
 export async function createPersonalBenefit(draft: PersonalBenefitDraft): Promise<string> {
-  const id = await mutate("create_personal_benefit", draftArguments(draft), true) as string;
-  await savePaymentMethods(id, draft);
-  return id;
+  return await mutate("create_personal_benefit", draftArguments(draft), true) as string;
 }
 
 export async function updatePersonalBenefit(id: string, draft: PersonalBenefitDraft): Promise<void> {
   await mutate("update_personal_benefit", { ...draftArguments(draft), p_benefit_id: id }, false);
-  await savePaymentMethods(id, draft);
 }
 
 export async function duplicatePersonalBenefit(id: string, validFrom: string, validUntil: string, recurrence: BenefitRecurrence): Promise<string> {

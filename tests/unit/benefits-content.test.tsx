@@ -137,6 +137,21 @@ describe("BenefitsContent", () => {
     expect(await screen.findByText("Beneficio duplicado como borrador.")).toHaveAttribute("role", "status");
   });
 
+  it.each([
+    ["active", "Activo", "Beneficio duplicado como activo."],
+    ["expired", "Vencido", "Beneficio duplicado como vencido."],
+    ["disabled", "Desactivado", "Beneficio duplicado como desactivado."],
+  ])("announces a duplicate saved with status %s", async (status, label, message) => {
+    render(<BenefitsContent periodStart="2026-10-01" />);
+    fireEvent.click(screen.getByRole("button", { name: "Duplicar" }));
+    const form = within(screen.getByRole("form", { name: "Duplicar beneficio" }));
+    expect(form.getByRole("option", { name: label })).toBeInTheDocument();
+    fireEvent.change(form.getByLabelText("Estado"), { target: { value: status } });
+    fireEvent.click(form.getByRole("button", { name: "Guardar beneficio" }));
+    await waitFor(() => expect(store.createBenefit).toHaveBeenCalledWith(expect.objectContaining({ status })));
+    expect(screen.getByRole("status")).toHaveTextContent(message);
+  });
+
   it("keeps weekly rules visible but disables edit and duplicate", () => {
     store.benefits = [{ ...benefit, recurrence: "weekly" }];
     render(<BenefitsContent periodStart="2026-09-01" />);

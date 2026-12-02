@@ -29,6 +29,21 @@ describe("CreateGroupForm", () => {
     expect(await screen.findByText("Grupo creado: Casa.")).toBeInTheDocument();
   });
 
+  it("retries an empty group with the explicit member argument only on a signature ambiguity", async () => {
+    const rpc = vi.fn()
+      .mockResolvedValueOnce({ data: null, error: { code: "PGRST203" } })
+      .mockResolvedValueOnce({ data: { id: "group-1", name: "Casa" }, error: null });
+    mockedCreateClient.mockReturnValue({ rpc } as never);
+
+    render(<CreateGroupForm />);
+    fireEvent.change(screen.getByLabelText("Nombre del grupo"), { target: { value: "Casa" } });
+    fireEvent.click(screen.getByRole("button", { name: "Crear grupo" }));
+
+    expect(await screen.findByText("Grupo creado: Casa.")).toBeInTheDocument();
+    expect(rpc).toHaveBeenNthCalledWith(1, "create_shared_group", { group_name: "Casa" });
+    expect(rpc).toHaveBeenNthCalledWith(2, "create_shared_group", { group_name: "Casa", member_ids: [] });
+  });
+
   it("notifies its parent after a successful creation", async () => {
     const rpc = vi.fn().mockResolvedValue({ data: { id: "group-1", name: "Casa" }, error: null });
     const onCreated = vi.fn();

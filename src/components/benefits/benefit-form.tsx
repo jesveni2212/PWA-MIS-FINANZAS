@@ -22,6 +22,22 @@ function endOfMonth(periodStart: string) {
   return date.toISOString().slice(0, 10);
 }
 
+function roundPurchaseCap(value: string, decimals: number): string {
+  const [whole, fraction] = value.split(".");
+  if (!fraction) return whole;
+  if (fraction.length <= decimals) return value;
+
+  const negative = whole.startsWith("-");
+  const wholeDigits = negative ? whole.slice(1) : whole;
+  const minorUnits = BigInt(wholeDigits + fraction.slice(0, decimals));
+  const rounded = minorUnits + (fraction[decimals] >= "5" ? 1n : 0n);
+  const sign = negative && rounded !== 0n ? "-" : "";
+  if (decimals === 0) return `${sign}${rounded}`;
+
+  const digits = rounded.toString().padStart(decimals + 1, "0");
+  return `${sign}${digits.slice(0, -decimals)}.${digits.slice(-decimals)}`;
+}
+
 export function BenefitForm({ initialValue, template, periodStart, onSaved, onCancel }: BenefitFormProps) {
   const finance = usePersonalFinance();
   const { createBenefit, updateBenefit } = usePersonalBenefits();
@@ -53,6 +69,18 @@ export function BenefitForm({ initialValue, template, periodStart, onSaved, onCa
   const numericCap = Number(purchaseCap);
   const validNumbers = Number.isSafeInteger(rateBps) && rateBps > 0 && rateBps <= 10000 && Number.isFinite(numericCap) && numericCap > 0 && numericCap <= 999_999_999_999.99;
   const rebateCap = validNumbers ? calculateRebateCap(numericCap, rateBps) : 0;
+
+  function selectCurrency(nextCurrency: string) {
+    if (nextCurrency === currency) return;
+    setCurrency(nextCurrency);
+    setPurchaseCap((value) => roundPurchaseCap(value, nextCurrency === "USD" ? 2 : 0));
+  }
+
+  function selectCard(nextAccountId: string) {
+    setAccountId(nextAccountId);
+    const selected = cards.find((account) => account.id === nextAccountId);
+    if (selected) selectCurrency(selected.currency);
+  }
 
   async function retryCards() {
     setRetrying(true); setMessage("");
@@ -97,7 +125,7 @@ export function BenefitForm({ initialValue, template, periodStart, onSaved, onCa
     {cardsLoading ? <p role="status">Cargando tarjetas…</p> : cardsUnavailable ? <div className="grid justify-items-start gap-3" role="alert"><p>No pudimos cargar tus tarjetas. Volvé a intentar.</p><button className="rounded-xl border border-border px-4 py-2 font-semibold disabled:opacity-60" disabled={retrying} onClick={() => void retryCards()} type="button">Reintentar tarjetas</button></div> : !cards.length ? <p className="text-muted">Todavía no registraste tarjetas de crédito. <Link className="font-semibold text-signal underline" href="/cuentas">Registrar tarjeta</Link></p> : null}
     <fieldset className="grid min-w-0 gap-5 disabled:opacity-70" disabled={saving || weekly}>
       <div className="grid gap-4 sm:grid-cols-2">
-        <label className={labelClass}>Tarjeta de crédito<select className={inputClass} disabled={cardsUnavailable || cardsLoading} onChange={(event) => { setAccountId(event.target.value); const selected = cards.find((account) => account.id === event.target.value); if (selected) setCurrency(selected.currency); }} required value={accountId}><option value="">Seleccioná una tarjeta</option>{cards.map((account) => <option key={account.id} value={account.id}>{account.institution} · {account.name}</option>)}</select></label>
+        <label className={labelClass}>Tarjeta de crédito<select className={inputClass} disabled={cardsUnavailable || cardsLoading} onChange={(event) => selectCard(event.target.value)} required value={accountId}><option value="">Seleccioná una tarjeta</option>{cards.map((account) => <option key={account.id} value={account.id}>{account.institution} · {account.name}</option>)}</select></label>
         <label className={labelClass}>Comercio<input className={inputClass} onChange={(event) => setMerchant(event.target.value)} required value={merchant} /></label>
         <label className={`${labelClass} sm:col-span-2`}>Alias del comercio (separados por comas)<input className={inputClass} onChange={(event) => setAliases(event.target.value)} value={aliases} /></label>
       </div>
@@ -108,11 +136,11 @@ export function BenefitForm({ initialValue, template, periodStart, onSaved, onCa
         <label className={labelClass}>Desde<input className={inputClass} onChange={(event) => setValidFrom(event.target.value)} required type="date" value={validFrom} /></label>
         <label className={labelClass}>Hasta<input className={inputClass} min={validFrom} onChange={(event) => setValidUntil(event.target.value)} required type="date" value={validUntil} /></label>
         <label className={labelClass}>Porcentaje de reintegro<input className={inputClass} max="100" min="0.01" onChange={(event) => setRatePercent(event.target.value)} required step="0.01" type="number" value={ratePercent} /></label>
-        <label className={labelClass}>Tope de compras<MoneyInput className={inputClass} onChange={setPurchaseCap} required value={purchaseCap} /></label>
-        <label className={labelClass}>Moneda<select className={inputClass} onChange={(event) => setCurrency(event.target.value)} value={currency}><option value="PYG">Guaraníes (PYG)</option><option value="USD">Dólares (USD)</option></select></label>
+        <label className={labelClass}>Tope de compras<MoneyInput className={inputClass} decimals={currency === "USD" ? 2 : 0} onChange={setPurchaseCap} required value={purchaseCap} /></label>
+        <label className={labelClass}>Moneda<select className={inputClass} onChange={(event) => selectCurrency(event.target.value)} value={currency}><option value="PYG">Guaraníes (PYG)</option><option value="USD">Dólares (USD)</option></select></label>
         <label className={labelClass}>Canal<select className={inputClass} onChange={(event) => setChannel(event.target.value as BenefitChannel)} value={channel}><option value="all">Todos</option><option value="physical">Presencial</option><option value="app">Aplicación</option><option value="web">Web</option></select></label>
       </div>
-      <fieldset className="grid gap-3"><legend className="mb-3 text-sm font-semibold">¿Cómo se paga para que aplique?</legend><div className="grid gap-2 sm:grid-cols-2">{benefitPaymentMethods.map((method) => <label className="flex items-start gap-2 rounded-xl border border-border px-3 py-2 text-sm has-[:checked]:border-signal has-[:checked]:bg-brand-soft" key={method.value}><input checked={paymentMethods.includes(method.value)} className="mt-1" onChange={(event) => setPaymentMethods((current) => event.target.checked ? [...current, method.value] : current.filter((value) => value !== method.value))} type="checkbox" /><span>{method.label}{method.hint ? <span className="block text-xs text-muted">{method.hint}</span> : null}</span></label>)}</div></fieldset>
+      <fieldset className="grid gap-3"><legend className="mb-3 text-sm font-semibold">Medios de pago aceptados (referencia; no limitan el cálculo del reintegro)</legend><div className="grid gap-2 sm:grid-cols-2">{benefitPaymentMethods.map((method) => <label className="flex items-start gap-2 rounded-xl border border-border px-3 py-2 text-sm has-[:checked]:border-signal has-[:checked]:bg-brand-soft" key={method.value}><input checked={paymentMethods.includes(method.value)} className="mt-1" onChange={(event) => setPaymentMethods((current) => event.target.checked ? [...current, method.value] : current.filter((value) => value !== method.value))} type="checkbox" /><span>{method.label}{method.hint ? <span className="block text-xs text-muted">{method.hint}</span> : null}</span></label>)}</div></fieldset>
       <div className="rounded-xl border border-signal/30 bg-brand-soft p-4"><p className="text-sm text-muted">Tope de reintegro = tope de compras × porcentaje</p><output aria-label="Tope de reintegro calculado" className="mt-2 block text-2xl font-semibold text-signal"><MoneyValue amount={rebateCap} currency={currency} /></output></div>
       <label className={labelClass}>Condiciones<textarea className={inputClass} onChange={(event) => setConditions(event.target.value)} rows={3} value={conditions} /></label>
       <label className={labelClass}>URL de la fuente (opcional)<input className={inputClass} onChange={(event) => setSourceUrl(event.target.value)} type="url" value={sourceUrl} /></label>

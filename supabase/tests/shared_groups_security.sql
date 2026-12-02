@@ -1,6 +1,10 @@
 begin;
 
-select plan(6);
+select plan(9);
+
+select ok(to_regprocedure('public.create_shared_group(text)') is null, 'the obsolete group overload is removed');
+select ok(has_function_privilege('authenticated', 'public.create_shared_group(text,uuid[])', 'EXECUTE'),
+  'authenticated users retain access to the group RPC');
 
 insert into auth.users (
   instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -16,7 +20,7 @@ select set_config('request.jwt.claim.role', 'authenticated', true);
 select set_config('request.jwt.claim.sub', '33333333-3333-4333-8333-333333333333', true);
 
 create temp table created_groups as
-select * from public.create_shared_group('  Casa  ');
+select * from public.create_shared_group(group_name => '  Casa  ');
 
 select is((select name from created_groups), 'Casa', 'The RPC trims the group name');
 select is((select kind from created_groups), 'shared', 'The RPC creates a shared space');
@@ -28,6 +32,9 @@ select is((select count(*)::int from public.financial_spaces where id = (select 
 
 select set_config('request.jwt.claim.sub', '33333333-3333-4333-8333-333333333333', true);
 select lives_ok($$select public.create_shared_group('Vacaciones')$$, 'A creator can create more than one shared group');
+
+select lives_ok($$select public.create_shared_group(group_name => 'Con integrante',
+  member_ids => array['44444444-4444-4444-8444-444444444444']::uuid[])$$, 'a creator can still pass member IDs');
 
 reset role;
 select * from finish();

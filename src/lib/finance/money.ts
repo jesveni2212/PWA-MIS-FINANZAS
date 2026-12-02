@@ -41,7 +41,7 @@ export function parseMoneyInput(value: string, decimals?: number): string {
     const separatorIndex = body.lastIndexOf(",");
     const integer = normalizeInteger(body.slice(0, separatorIndex));
     const fraction = body.slice(separatorIndex + 1).replace(/\D/g, "");
-    return `${sign}${integer}.${decimals === undefined ? fraction : fraction.slice(0, decimals)}`;
+    return `${sign}${integer}.${fraction.slice(0, decimals)}`;
   }
 
   const dotParts = body.split(".");
@@ -50,7 +50,7 @@ export function parseMoneyInput(value: string, decimals?: number): string {
   // Keep compatibility with the old number input for unambiguous values such
   // as 50.25, while treating 500.000 as a thousands-grouped integer.
   if (dotParts.length === 2 && dotParts[1].length !== 3) {
-    return `${sign}${normalizeInteger(dotParts[0])}.${dotParts[1].replace(/\D/g, "")}`;
+    return `${sign}${normalizeInteger(dotParts[0])}.${dotParts[1].slice(0, decimals)}`;
   }
 
   return `${sign}${normalizeInteger(dotParts.join(""))}`;

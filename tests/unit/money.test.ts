@@ -35,5 +35,6 @@ describe("parseMoneyInput grouping", () => {
 
   it("caps fraction digits to the requested decimals", () => {
     expect(parseMoneyInput("10,556", 2)).toBe("10.55");
+    expect(parseMoneyInput("10.5567", 2)).toBe("10.55");
   });
 });

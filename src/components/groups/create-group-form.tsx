@@ -31,7 +31,12 @@ export function CreateGroupForm({ onCreated }: CreateGroupFormProps) {
     setStatus("submitting");
     setMessage("");
     const payload = members.length > 0 ? { group_name: normalizedName, member_ids: members.map((member) => member.id) } : { group_name: normalizedName };
-    const { data, error } = await createClient().rpc("create_shared_group", payload);
+    const client = createClient();
+    let { data, error } = await client.rpc("create_shared_group", payload);
+    if (members.length === 0 && error?.code === "PGRST203") {
+      // Resolve the legacy overload during rollout. The ambiguous request made no writes.
+      ({ data, error } = await client.rpc("create_shared_group", { group_name: normalizedName, member_ids: [] }));
+    }
 
     if (error || !data) {
       setStatus("error");

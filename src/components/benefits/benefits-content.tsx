@@ -11,6 +11,13 @@ import { usePersonalBenefits } from "@/components/benefits/personal-benefits-pro
 import { usePersonalFinance } from "@/components/finance/personal-finance-provider";
 import type { PersonalBenefit } from "@/lib/benefits/types";
 
+const duplicateNotices = {
+  draft: "Beneficio duplicado como borrador.",
+  active: "Beneficio duplicado como activo.",
+  expired: "Beneficio duplicado como vencido.",
+  disabled: "Beneficio duplicado como desactivado.",
+};
+
 export function BenefitsContent({ periodStart }: { periodStart: string }) {
   const router = useRouter();
   const hidden = useBalancesHidden();
@@ -55,7 +62,7 @@ export function BenefitsContent({ periodStart }: { periodStart: string }) {
     {notice ? <p className="text-signal" role="status">{notice.message}{notice.month && notice.month !== periodStart.slice(0, 7) ? <> <Link className="font-semibold underline" href={`/beneficios?periodo=${notice.month}`}>Ver período guardado</Link></> : null}</p> : null}
     {editing ? <BenefitForm initialValue={editing === "new" ? undefined : editing} key={editing === "new" ? "new" : editing.id} onCancel={() => setEditing(null)} onSaved={(draft) => { setEditing(null); setNotice({ message: "Beneficio guardado.", month: draft.validFrom.slice(0, 7) }); }} periodStart={periodStart} /> : null}
     {!editing ? cardsLoading ? <p role="status">Cargando tarjetas…</p> : cardsUnavailable ? <div className="grid justify-items-start gap-3 rounded-xl border border-danger/30 p-4" role="alert"><p>No pudimos cargar tus tarjetas. Volvé a intentar.</p><button className="rounded-lg border border-border px-3 py-2 font-semibold disabled:opacity-60" disabled={busy} onClick={() => void runAction(finance.refresh)} type="button">Reintentar tarjetas</button></div> : !cards.length ? <section className="rounded-2xl border border-dashed border-border p-6"><h2 className="font-serif text-2xl font-semibold">Todavía no registraste tarjetas de crédito</h2><p className="mt-2 text-muted">Agregá una tarjeta para configurar sus promociones.</p><Link className="mt-4 inline-block font-semibold text-signal underline" href="/cuentas">Registrar tarjeta</Link></section> : null : null}
-    {duplicating ? <BenefitForm key={`duplicate-${duplicating.id}`} onCancel={() => setDuplicating(null)} onSaved={(draft) => { setDuplicating(null); setNotice({ message: "Beneficio duplicado como borrador.", month: draft.validFrom.slice(0, 7) }); }} periodStart={periodStart} template={duplicating} /> : null}
+    {duplicating ? <BenefitForm key={`duplicate-${duplicating.id}`} onCancel={() => setDuplicating(null)} onSaved={(draft) => { setDuplicating(null); setNotice({ message: duplicateNotices[draft.status ?? "draft"], month: draft.validFrom.slice(0, 7) }); }} periodStart={periodStart} template={duplicating} /> : null}
     {groups.map(([accountId, group]) => <section aria-labelledby={`benefits-${accountId}`} className="grid gap-4" key={accountId}><div className="flex flex-wrap items-baseline justify-between gap-3"><h2 className="font-serif text-2xl font-semibold" id={`benefits-${accountId}`}>{group.label}</h2><span className="text-sm text-muted">{group.benefits.length} beneficios</span></div><ul className="grid gap-4 xl:grid-cols-2">{group.benefits.map((benefit) => <li className="min-w-0" key={benefit.id}><BenefitCard benefit={benefit} busy={busy || isLoading || changingPeriod || editing !== null || duplicating !== null} hidden={hidden} onDisable={(id) => void runAction(async () => { await disableBenefit(id); setNotice({ message: "Beneficio desactivado." }); })} onDuplicate={beginDuplicate} onEdit={(value) => { setEditing(value); setDuplicating(null); setActionError(""); setNotice(null); }} /></li>)}</ul></section>)}
     {!benefits.length && !error && !isLoading && !changingPeriod && freshness === "server" && cards.length > 0 ? <section className="rounded-2xl border border-dashed border-border p-6"><h2 className="font-serif text-2xl font-semibold">Todavía no tenés beneficios en este período</h2><p className="mt-2 text-muted">Cargá una promoción manual desde Nuevo beneficio.</p></section> : null}
     <p className="text-sm leading-6 text-muted">Los reintegros son estimaciones informativas y no aumentan el saldo de tus cuentas. Las fuentes se guardan como enlaces de consulta.</p>

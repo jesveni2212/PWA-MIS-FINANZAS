@@ -107,6 +107,31 @@ describe("BenefitForm", () => {
     await waitFor(() => expect(benefits.createBenefit).toHaveBeenCalledWith(expect.objectContaining({ accountId: "card-2", currency: "USD", channel: "web", conditions: "Compra en línea." })));
   });
 
+  it("labels payment methods as a reference for the promotion", () => {
+    render(<BenefitForm periodStart="2026-09-01" />);
+    expect(screen.getByRole("group", { name: "Medios de pago aceptados (referencia; no limitan el cálculo del reintegro)" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["Moneda", "PYG", "999.999.999.999,50", "1.000.000.000.000"],
+    ["Tarjeta de crédito", "card-1", "19,50", "20"],
+    ["Tarjeta de crédito", "card-1", "19,49", "19"],
+    ["Tarjeta de crédito", "card-1", "0,49", "0"],
+  ])("rounds the purchase cap when changing %s", (field, value, amount, expected) => {
+    render(<BenefitForm periodStart="2026-09-01" />);
+    fireEvent.change(screen.getByLabelText("Tarjeta de crédito"), { target: { value: "card-2" } });
+    const purchaseCap = screen.getByLabelText("Tope de compras");
+    fireEvent.change(purchaseCap, { target: { value: amount } });
+    fireEvent.change(screen.getByLabelText(field), { target: { value } });
+    expect(purchaseCap).toHaveValue(expected);
+  });
+
+  it("rounds an existing cap to cents when switching from a legacy PYG cap to USD", () => {
+    render(<BenefitForm initialValue={{ ...savedBenefit, purchaseCap: 1.005 }} periodStart="2026-09-01" />);
+    fireEvent.change(screen.getByLabelText("Tarjeta de crédito"), { target: { value: "card-2" } });
+    expect(screen.getByLabelText("Tope de compras")).toHaveValue("1,01");
+  });
+
   it("does not silently convert or save weekly rules", () => {
     render(<BenefitForm initialValue={{ ...savedBenefit, recurrence: "weekly" }} periodStart="2026-09-01" />);
     expect(screen.getByLabelText("Recurrencia")).toHaveValue("weekly");

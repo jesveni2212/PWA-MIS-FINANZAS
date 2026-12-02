@@ -1,11 +1,10 @@
-import type { PersonalAccount, PersonalTransaction } from "@/lib/finance/types";
+import type { PersonalAccount } from "@/lib/finance/types";
+import { minorUnitsToDecimal, roundToMinorUnits } from "@/lib/finance/personal-ledger-decimal";
 
 export type CardCycle = {
   lastClosing: string;
   nextClosing: string;
   dueDate: string;
-  /** Statement amount to pay by dueDate to avoid interest. */
-  amountToPay: number;
 };
 
 const iso = (date: Date) => date.toISOString().slice(0, 10);
@@ -20,11 +19,7 @@ function closingOnOrBefore(today: Date, day: number): Date {
   return thisMonth <= today ? thisMonth : clampedDate(today.getUTCFullYear(), today.getUTCMonth() - 1, day);
 }
 
-/**
- * Derives the current statement cycle of a card. Purchases after the last
- * closing belong to the next statement, so they are excluded from the amount.
- */
-export function calculateCardCycle(account: PersonalAccount, transactions: PersonalTransaction[], todayIso: string): CardCycle | null {
+export function calculateCardCycle(account: PersonalAccount, todayIso: string): CardCycle | null {
   const closingDay = account.closingDay;
   const dueDay = account.dueDay;
   if (account.accountType !== "credit_card" || !closingDay || !dueDay) return null;
@@ -35,17 +30,29 @@ export function calculateCardCycle(account: PersonalAccount, transactions: Perso
   let due = clampedDate(lastClosing.getUTCFullYear(), lastClosing.getUTCMonth(), dueDay);
   if (due <= lastClosing) due = clampedDate(lastClosing.getUTCFullYear(), lastClosing.getUTCMonth() + 1, dueDay);
 
-  const lastClosingIso = iso(lastClosing);
-  const afterClosing = transactions
-    .filter((transaction) => transaction.operationType === "card_purchase" && transaction.sourceAccountId === account.id && transaction.occurredOn > lastClosingIso)
-    .reduce((total, transaction) => total + transaction.amount, 0);
+  return { lastClosing: iso(lastClosing), nextClosing: iso(nextClosing), dueDate: iso(due) };
+}
 
-  return {
-    lastClosing: lastClosingIso,
-    nextClosing: iso(nextClosing),
-    dueDate: iso(due),
-    amountToPay: Math.max(0, account.currentBalance - afterClosing),
-  };
+export function nextCardPaymentDate(todayIso: string, dueDay: number): string {
+  const today = new Date(`${todayIso}T00:00:00.000Z`);
+  const year = today.getUTCFullYear();
+  const month = today.getUTCMonth();
+  const due = clampedDate(year, month, dueDay);
+  return iso(due >= today ? due : clampedDate(year, month + 1, dueDay));
+}
+
+/** The balance and purchases use the database's two-decimal scale, including legacy PYG amounts. */
+export function calculateCardStatementAmount(balance: string, purchases: readonly string[]): string | null {
+  const balanceMinor = roundToMinorUnits(balance, 2);
+  if (balanceMinor === null) return null;
+
+  let remaining = balanceMinor;
+  for (const purchase of purchases) {
+    const amountMinor = roundToMinorUnits(purchase, 2);
+    if (amountMinor === null || amountMinor <= 0n) return null;
+    remaining -= amountMinor;
+  }
+  return minorUnitsToDecimal(remaining > 0n ? remaining : 0n, 2);
 }
 
 export function daysUntil(targetIso: string, todayIso: string): number {

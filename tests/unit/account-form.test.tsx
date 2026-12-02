@@ -80,7 +80,7 @@ describe("AccountForm", () => {
     render(<AccountForm />);
     fireEvent.click(screen.getByRole("radio", { name: "Tarjeta de crédito" }));
     fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Visa" } });
-    fireEvent.change(screen.getByLabelText(/Número de tarjeta/), { target: { value: "4321" } });
+    fireEvent.change(screen.getByLabelText(/Últimos 4 dígitos/), { target: { value: "4321" } });
     fireEvent.change(screen.getByLabelText(/Día de cierre/), { target: { value: "20" } });
     fireEvent.change(screen.getByLabelText(/Día de vencimiento/), { target: { value: "5" } });
     fireEvent.submit(screen.getByRole("button", { name: "Crear tarjeta" }).closest("form")!);
@@ -96,6 +96,47 @@ describe("AccountForm", () => {
     fireEvent.change(screen.getByLabelText(/Día de cierre/), { target: { value: "20" } });
     fireEvent.submit(screen.getByRole("button", { name: "Crear tarjeta" }).closest("form")!);
     expect(await screen.findByText(/día de cierre y el de vencimiento/)).toBeInTheDocument();
+  });
+
+  it("keeps the opening balance when the edit field is cleared", async () => {
+    const { update } = mockClient({ error: null });
+    const account = { id: "a1", spaceId: "s", accountType: "bank" as const, institution: "Ueno", name: "Caja", currency: "PYG", currentBalance: 900 };
+    render(<AccountForm account={account} />);
+    const openingValue = screen.getByLabelText("Nuevo saldo inicial");
+    fireEvent.change(openingValue, { target: { value: "14" } });
+    fireEvent.change(openingValue, { target: { value: "" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Guardar cambios" }).closest("form")!);
+
+    expect(await screen.findByText("Cambios guardados.")).toBeInTheDocument();
+    expect(update.mock.calls[0][0]).not.toHaveProperty("initial_balance");
+  });
+
+  it("saves an explicit zero and preserves the institution of a cash account", async () => {
+    const { update } = mockClient({ error: null });
+    const account = { id: "a1", spaceId: "s", accountType: "cash" as const, institution: "Caja familiar", name: "Caja", currency: "PYG", currentBalance: 900 };
+    render(<AccountForm account={account} />);
+    fireEvent.change(screen.getByLabelText("Nuevo saldo inicial"), { target: { value: "0" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Guardar cambios" }).closest("form")!);
+
+    expect(await screen.findByText("Cambios guardados.")).toBeInTheDocument();
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ initial_balance: 0 }));
+    expect(update.mock.calls[0][0].institution ?? account.institution).toBe(account.institution);
+  });
+
+  it("rejects a card reference shorter than four digits and only accepts digits", () => {
+    const { insert } = mockClient({ error: null });
+    render(<AccountForm />);
+    fireEvent.click(screen.getByRole("radio", { name: "Tarjeta de crédito" }));
+    fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Visa" } });
+    const number = screen.getByLabelText(/Últimos 4 dígitos/);
+    expect(number).toHaveAttribute("maxlength", "4");
+    expect(number).toHaveAttribute("inputmode", "numeric");
+    fireEvent.change(number, { target: { value: "a12" } });
+    expect(number).toHaveValue("12");
+    fireEvent.submit(screen.getByRole("button", { name: "Crear tarjeta" }).closest("form")!);
+
+    expect(screen.getByText(/Ingresá los últimos 4 dígitos/)).toBeInTheDocument();
+    expect(insert).not.toHaveBeenCalled();
   });
 
   it("edits an existing account without touching its balance", async () => {
