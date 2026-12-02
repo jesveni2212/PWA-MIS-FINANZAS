@@ -385,7 +385,7 @@ describe("benefits provider/cache boundary", () => {
 
   it.each(["online", "visibilitychange"])("loads the new automatic month on %s without remounting", async (event) => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 8, 30, 23, 59));
+    vi.setSystemTime(new Date("2026-10-01T02:59:00Z") /* 30 sep 23:59 en Paraguay (UTC-3) */);
     const mounts = vi.fn();
     function MountedReader() {
       useEffect(() => { mounts(); }, []);
@@ -403,7 +403,7 @@ describe("benefits provider/cache boundary", () => {
     expect(repository.loadPersonalBenefits).toHaveBeenLastCalledWith("2026-09-01");
     const october = { ...benefit, id: "october", validFrom: "2026-10-01", validUntil: "2026-10-31" };
     repository.loadPersonalBenefits.mockResolvedValue([october]);
-    vi.setSystemTime(new Date(2026, 9, 1, 0, 1));
+    vi.setSystemTime(new Date("2026-10-01T03:01:00Z") /* 1 oct 00:01 en Paraguay (UTC-3) */);
     Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     await act(async () => {
@@ -421,10 +421,10 @@ describe("benefits provider/cache boundary", () => {
 
   it.each(["online", "visibilitychange"])("preserves an explicit period after a month change on %s", async (event) => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 8, 30, 23, 59));
+    vi.setSystemTime(new Date("2026-10-01T02:59:00Z") /* 30 sep 23:59 en Paraguay (UTC-3) */);
     render(tree("user-a", [benefit]));
     await act(async () => undefined);
-    vi.setSystemTime(new Date(2026, 9, 1, 0, 1));
+    vi.setSystemTime(new Date("2026-10-01T03:01:00Z") /* 1 oct 00:01 en Paraguay (UTC-3) */);
     Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     await act(async () => {
@@ -437,7 +437,7 @@ describe("benefits provider/cache boundary", () => {
 
   it.each([true, false])("uses only the new month's cache on a failed resume (cache present: %s)", async (cached) => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 8, 30, 23, 59));
+    vi.setSystemTime(new Date("2026-10-01T02:59:00Z") /* 30 sep 23:59 en Paraguay (UTC-3) */);
     const automaticTree = () => createElement(PersonalBenefitsProvider, {
       userId: "user-a", initialBenefits: [benefit],
     } as PersonalBenefitsProviderProps, createElement(Reader));
@@ -445,7 +445,7 @@ describe("benefits provider/cache boundary", () => {
     await act(async () => undefined);
     const october = { ...benefit, id: "october", validFrom: "2026-10-01", validUntil: "2026-10-31" };
     if (cached) await writeBenefitsCache("user-a", [october], "2026-10-01", "2026-10-01T00:00:00Z");
-    vi.setSystemTime(new Date(2026, 9, 1, 0, 1));
+    vi.setSystemTime(new Date("2026-10-01T03:01:00Z") /* 1 oct 00:01 en Paraguay (UTC-3) */);
     repository.loadPersonalBenefits.mockRejectedValue(new Error("private network details"));
     Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
     await act(async () => { window.dispatchEvent(new Event("online")); });
