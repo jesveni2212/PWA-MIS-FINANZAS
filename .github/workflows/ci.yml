@@ -8,9 +8,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # pnpm must exist before setup-node can resolve its cache directory.
+      - run: corepack enable
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
-      - run: corepack enable
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
