@@ -28,6 +28,8 @@ export type PersonalAccount = {
   creditLimit?: number | null;
   closingDay?: number | null;
   dueDay?: number | null;
+  statementClosingDate?: string | null;
+  paymentDueDate?: string | null;
   paymentAccountId?: string | null;
 };
 
@@ -44,6 +46,7 @@ export type PersonalTransaction = {
   merchant: string | null;
   items: PurchaseItem[];
   syncStatus?: "synced" | "pending" | "review";
+  canDiscardLocally?: boolean;
   clientOperationId?: string;
 };
 

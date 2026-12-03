@@ -93,7 +93,7 @@ describe("OperationForm", () => {
     render(<OperationForm accounts={accounts} initialOperationType="card_purchase" />);
     fireEvent.change(screen.getByLabelText("Tarjeta de crédito"), { target: { value: "credit-1" } });
     fireEvent.change(screen.getByLabelText("Importe"), { target: { value: "85000" } });
-    fireEvent.change(screen.getByLabelText("Fecha"), { target: { value: "2026-09-15" } });
+    fireEvent.change(screen.getByLabelText("Fecha"), { target: { value: "15/09/2026" } });
     fireEvent.change(screen.getByLabelText(/Comercio/), { target: { value: "Biggie" } });
 
     const status = await screen.findByRole("status");
@@ -116,7 +116,7 @@ describe("OperationForm", () => {
     render(<OperationForm accounts={accounts} initialOperationType="card_purchase" />);
     fireEvent.change(screen.getByLabelText("Tarjeta de crédito"), { target: { value: "credit-1" } });
     fireEvent.change(screen.getByLabelText("Importe"), { target: { value: "85000" } });
-    fireEvent.change(screen.getByLabelText("Fecha"), { target: { value: "2026-09-15" } });
+    fireEvent.change(screen.getByLabelText("Fecha"), { target: { value: "15/09/2026" } });
     fireEvent.change(screen.getByLabelText(/Comercio/), { target: { value: "Biggie" } });
 
     const note = await screen.findByRole("note");
@@ -130,7 +130,7 @@ describe("OperationForm", () => {
     render(<OperationForm accounts={accounts} initialOperationType="card_purchase" />);
     fireEvent.change(screen.getByLabelText("Tarjeta de crédito"), { target: { value: "credit-1" } });
     fireEvent.change(screen.getByLabelText("Importe"), { target: { value: "85000" } });
-    fireEvent.change(screen.getByLabelText("Fecha"), { target: { value: "2026-09-15" } });
+    fireEvent.change(screen.getByLabelText("Fecha"), { target: { value: "15/09/2026" } });
     fireEvent.change(screen.getByLabelText(/Comercio/), { target: { value: "Otro comercio" } });
 
     expect(await screen.findByRole("status")).toHaveTextContent(/no coincide/i);

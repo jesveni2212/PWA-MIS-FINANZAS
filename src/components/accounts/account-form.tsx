@@ -1,9 +1,10 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import { PARAGUAYAN_INSTITUTIONS } from "@/lib/finance/institutions";
 import { minorUnitsToDecimal, roundMoneyDraft, roundToMinorUnits } from "@/lib/finance/personal-ledger-decimal";
 import type { AccountType, PersonalAccount } from "@/lib/finance/types";
+import { DateInput } from "@/components/ui/date-input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { createClient } from "@/lib/supabase/client";
 
@@ -23,7 +24,6 @@ const accountKinds: { value: AccountType; label: string }[] = [
 ];
 const createdMessages: Record<AccountType, string> = { cash: "Efectivo creado.", bank: "Cuenta creada.", credit_card: "Tarjeta creada." };
 const updatedMessage = "Cambios guardados.";
-const dayOptions = Array.from({ length: 31 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>);
 const inputClass = "rounded-xl border border-border bg-background px-4 py-3";
 
 function institutionDefaults(account?: PersonalAccount) {
@@ -32,6 +32,7 @@ function institutionDefaults(account?: PersonalAccount) {
 }
 
 export function AccountForm({ account, accounts = [], onCreated, onCancel }: AccountFormProps) {
+  const id = useId();
   const editing = Boolean(account);
   const initialInstitution = institutionDefaults(account);
   const [accountType, setAccountType] = useState<AccountType>(account?.accountType ?? "cash");
@@ -45,8 +46,9 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
   const [currency, setCurrency] = useState<"PYG" | "USD">(account?.currency === "USD" ? "USD" : "PYG");
   const [openingValue, setOpeningValue] = useState("");
   const [creditLimit, setCreditLimit] = useState(account?.creditLimit ? String(account.creditLimit) : "");
-  const [closingDay, setClosingDay] = useState(account?.closingDay ? String(account.closingDay) : "");
-  const [dueDay, setDueDay] = useState(account?.dueDay ? String(account.dueDay) : "");
+  const [closingDate, setClosingDate] = useState(account?.statementClosingDate ?? "");
+  const [dueDate, setDueDate] = useState(account?.paymentDueDate ?? "");
+  const legacyCycle = Boolean(account?.closingDay && account.dueDay && !account.statementClosingDate && !account.paymentDueDate);
   const [paymentAccountId, setPaymentAccountId] = useState(account?.paymentAccountId ?? "");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
@@ -79,8 +81,6 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
     const maxOpeningUnits = 10n ** BigInt(12 + decimals) - 1n;
     const normalizedNumber = accountNumber.trim();
     const numericLimit = creditLimit ? Number(creditLimit) : null;
-    const closing = closingDay ? Number(closingDay) : null;
-    const due = dueDay ? Number(dueDay) : null;
     if (!normalizedName || !normalizedInstitution || (numericLimit !== null && !Number.isFinite(numericLimit))) {
       setMessage("Completá el nombre, la entidad y el límite de crédito con datos válidos.");
       return;
@@ -94,8 +94,12 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
       return;
     }
     const numericOpeningValue = Number(minorUnitsToDecimal(openingUnits, decimals));
-    if (isCreditCard && (closing === null) !== (due === null)) {
-      setMessage("Completá el día de cierre y el de vencimiento, o dejá ambos vacíos.");
+    if (isCreditCard && Boolean(closingDate) !== Boolean(dueDate)) {
+      setMessage("Completá la fecha de cierre y la de vencimiento, o dejá ambas vacías.");
+      return;
+    }
+    if (isCreditCard && closingDate && dueDate <= closingDate) {
+      setMessage("La fecha de vencimiento debe ser posterior a la de cierre.");
       return;
     }
 
@@ -106,7 +110,10 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
       institution: normalizedInstitution,
       name: normalizedName,
       account_number: isCash ? account?.accountNumber ?? null : normalizedNumber || null,
-      ...(isCreditCard ? { credit_limit: numericLimit, statement_closing_day: closing, payment_due_day: due, payment_account_id: paymentAccountId || null } : {}),
+      ...(isCreditCard ? { credit_limit: numericLimit,
+        statement_closing_date: closingDate || null,
+        payment_due_date: dueDate || null,
+        payment_account_id: paymentAccountId || null, } : {}),
     };
 
     let error;
@@ -146,8 +153,8 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
       setOtherInstitution("");
       setAccountNumber("");
       setCreditLimit("");
-      setClosingDay("");
-      setDueDay("");
+      setClosingDate("");
+      setDueDate("");
       setPaymentAccountId("");
       setOpeningValue("");
     }
@@ -197,8 +204,15 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
       <label className="grid gap-2 text-sm font-semibold" htmlFor="account-opening-value">{openingLabel}<MoneyInput aria-describedby="account-opening-hint" className={inputClass} decimals={decimals} id="account-opening-value" onChange={setOpeningValue} value={openingValue} /></label>
       {isCreditCard ? <>
         <label className="grid gap-2 text-sm font-semibold" htmlFor="account-credit-limit">Límite de crédito <span className="font-normal text-muted">(opcional)</span><MoneyInput className={inputClass} decimals={decimals} id="account-credit-limit" onChange={setCreditLimit} value={creditLimit} /></label>
-        <label className="grid gap-2 text-sm font-semibold" htmlFor="account-closing-day">Día de cierre <span className="font-normal text-muted">(opcional)</span><select className={inputClass} id="account-closing-day" onChange={(event) => setClosingDay(event.target.value)} value={closingDay}><option value="">Sin definir</option>{dayOptions}</select></label>
-        <label className="grid gap-2 text-sm font-semibold" htmlFor="account-due-day">Día de vencimiento <span className="font-normal text-muted">(opcional)</span><select className={inputClass} id="account-due-day" onChange={(event) => setDueDay(event.target.value)} value={dueDay}><option value="">Sin definir</option>{dayOptions}</select></label>
+        <div className="grid min-w-0 gap-2 text-sm font-semibold">
+          <label htmlFor={`${id}-closing`}>Fecha de cierre <span className="font-normal text-muted">(opcional)</span></label>
+          <DateInput className={inputClass} id={`${id}-closing`} onChange={setClosingDate} value={closingDate} />
+        </div>
+        <div className="grid min-w-0 gap-2 text-sm font-semibold">
+          <label htmlFor={`${id}-due`}>Fecha de vencimiento <span className="font-normal text-muted">(opcional)</span></label>
+          <DateInput className={inputClass} id={`${id}-due`} min={closingDate} onChange={setDueDate} value={dueDate} />
+        </div>
+        {legacyCycle ? <p className="text-xs text-muted sm:col-span-2">El calendario mensual actual se conserva si dejás ambas fechas vacías.</p> : null}
         <label className="grid gap-2 text-sm font-semibold sm:col-span-2" htmlFor="account-payment-account">Se paga desde <span className="font-normal text-muted">(opcional)</span><select className={inputClass} id="account-payment-account" onChange={(event) => setPaymentAccountId(event.target.value)} value={paymentAccountId}><option value="">Sin vincular</option>{paymentChoices.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.institution} · {candidate.name}</option>)}</select></label>
       </> : null}
     </div>

@@ -1,4 +1,3 @@
-import { calculateCardStatementAmount } from "@/lib/finance/card-cycle";
 import { parsePersonalLedgerPayload, personalLedgerLoadError } from "@/lib/finance/ledger-payload";
 import { createClient } from "@/lib/supabase/client";
 import type {
@@ -82,84 +81,90 @@ export async function loadPersonalLedger(): Promise<PersonalLedger> {
 }
 
 export async function loadCardStatementAmount(
-  card: Pick<PersonalAccount, "id" | "spaceId" | "closingDay">,
-  lastClosing: string,
+  cardId: string,
+  closing: string,
+  today: string,
   signal: AbortSignal,
 ): Promise<string | null> {
-  const client = createClient();
-  const loadBalance = () => client.from("personal_account_balances")
-    .select("current_balance::text,statement_closing_day")
-    .eq("space_id", card.spaceId)
-    .eq("id", card.id)
-    .abortSignal(signal)
-    .maybeSingle();
-  const { data: balance, error: balanceError } = await loadBalance();
-  if (balanceError || !balance || balance.statement_closing_day !== card.closingDay) return null;
-
-  const purchases: string[] = [];
-  let lastId: string | null = null;
-  while (!signal.aborted) {
-    const query = client.from("personal_transactions")
-      .select("id,amount::text")
-      .eq("personal_space_id", card.spaceId)
-      .eq("operation_type", "card_purchase")
-      .eq("source_account_id", card.id)
-      .gt("occurred_on", lastClosing)
-      .order("id")
-      .limit(200);
-    if (lastId !== null) query.gt("id", lastId);
-    const { data, error } = await query.abortSignal(signal);
-    if (error || !data) return null;
-    // A short page may reflect the API row cap. Stop only on an empty page.
-    if (data.length === 0) {
-      // A concurrent write may have changed the debt while reading the pages.
-      const { data: latest, error: latestError } = await loadBalance();
-      if (latestError || latest?.current_balance !== balance.current_balance || latest?.statement_closing_day !== card.closingDay) return null;
-      return calculateCardStatementAmount(balance.current_balance, purchases);
-    }
-    for (const row of data) purchases.push(row.amount);
-    lastId = data[data.length - 1].id;
-  }
-  return null;
+  const { data, error } = await createClient().rpc("get_card_statement_amount", {
+    p_account_id: cardId,
+    p_closing_on: closing,
+    p_today: today,
+  }).abortSignal(signal);
+  return !error && typeof data === "string" && /^\d+(?:\.\d{1,2})?$/.test(data) ? data : null;
 }
 
 export async function recordPersonalTransaction(draft: PersonalTransactionDraft, accounts: PersonalAccount[]): Promise<string> {
   const validationError = validateOperationAccounts(draft.operationType, draft.sourceAccountId, draft.destinationAccountId, accounts);
   if (validationError) throw new Error(validationError);
+  return sendPersonalTransaction(draft);
+}
+
+function transactionArgs(draft: PersonalTransactionDraft) {
   if (!Number.isFinite(draft.amount) || draft.amount <= 0 || !draft.occurredOn) throw new Error(saveError);
-
   const items = normalizePurchaseItems(draft.items ?? []);
-  try {
-    const { data, error } = await createClient().rpc("record_personal_transaction", {
-      p_operation_type: draft.operationType,
-      p_source_account_id: draft.sourceAccountId,
-      p_destination_account_id: draft.destinationAccountId,
-      p_amount: draft.amount,
-      p_occurred_on: draft.occurredOn,
-      p_category: nullableText(draft.category),
-      p_note: nullableText(draft.note),
-      p_merchant: nullableText(draft.merchant),
-      p_items: items.map((item) => ({
-        description: item.description,
-        quantity: item.quantity,
-        unit_price: item.unitPrice,
-      })),
-      p_client_operation_id: draft.clientOperationId ?? crypto.randomUUID(),
-    });
+  return {
+    p_operation_type: draft.operationType,
+    p_source_account_id: draft.sourceAccountId,
+    p_destination_account_id: draft.destinationAccountId,
+    p_amount: draft.amount,
+    p_occurred_on: draft.occurredOn,
+    p_category: nullableText(draft.category),
+    p_note: nullableText(draft.note),
+    p_merchant: nullableText(draft.merchant),
+    p_items: items.map((item) => ({
+      description: item.description,
+      quantity: item.quantity,
+      unit_price: item.unitPrice,
+    })),
+  };
+}
 
-    if (error) {
-      const requestError = Object.assign(new Error(saveError), {
-        status: typeof error === "object" && error !== null && "status" in error && typeof error.status === "number"
-          ? error.status
-          : undefined,
-      });
-      throw requestError;
-    }
-    if (typeof data !== "string") throw new Error(saveError);
-    return data;
-  } catch (error) {
-    if (error instanceof TypeError || (error instanceof Error && error.name === "AbortError")) throw error;
-    if (typeof error === "object" && error !== null && "status" in error && typeof error.status === "number") throw error;
-    throw new Error(saveError);
+async function transactionRpc(rpc: string, args: Record<string, unknown>, message: string): Promise<unknown> {
+  const { data, error, status } = await createClient().rpc(rpc, args);
+  if (error) {
+    const conflict = error.code === "PT409";
+    // Only known PostgreSQL validation errors confirm this attempt rolled back.
+    const rejected = /^(22|23)[A-Z0-9]{3}$/.test(error.code)
+      || (error.code === "42501" && ["Source account ownership is required", "Destination account ownership is required"].includes(error.message));
+    throw Object.assign(new Error(conflict ? "Ese movimiento ya cambió. Sincronizá para ver la versión actual." : message), {
+      status,
+      rejected,
+      conflict,
+    });
   }
+  return data;
+}
+
+// Outbox retries must reach the reservation lookup even if an account is gone.
+export async function sendPersonalTransaction(draft: PersonalTransactionDraft): Promise<string> {
+  const id = await transactionRpc("record_personal_transaction", {
+    ...transactionArgs(draft),
+    p_client_operation_id: draft.clientOperationId ?? crypto.randomUUID(),
+  }, saveError);
+  if (typeof id !== "string") throw new TypeError(saveError);
+  return id;
+}
+
+export async function lookupPersonalTransactionOperation(clientOperationId: string): Promise<string | null> {
+  const message = "No pudimos comprobar si se recibió el movimiento.";
+  const id = await transactionRpc("get_personal_transaction_operation", { p_client_operation_id: clientOperationId }, message);
+  if (typeof id !== "string" && id !== null) throw new TypeError(message);
+  return id;
+}
+
+export async function editPersonalTransaction(transactionId: string, requestId: string, draft: PersonalTransactionDraft): Promise<void> {
+  const message = "No pudimos confirmar la edición. Intentá guardar de nuevo.";
+  const id = await transactionRpc("edit_personal_transaction", {
+    ...transactionArgs(draft),
+    p_transaction_id: transactionId,
+    p_request_id: requestId,
+  }, message);
+  if (typeof id !== "string") throw new TypeError(message);
+}
+
+export async function voidPersonalTransaction(transactionId: string): Promise<void> {
+  const message = "No pudimos confirmar la anulación. Sincronizá para comprobar el movimiento.";
+  const id = await transactionRpc("void_personal_transaction", { p_transaction_id: transactionId }, message);
+  if (id !== transactionId) throw new TypeError(message);
 }

@@ -15,8 +15,11 @@ export type OfflineStorageAdapter = {
   writeBenefits: (record: BenefitsRecord) => Promise<void>;
   addOutbox: (record: PendingTransaction) => Promise<void>;
   listOutbox: (userId: string) => Promise<PendingTransaction[]>;
-  removeOutbox: (userId: string, pendingId: string) => Promise<void>;
-  updateOutbox: (userId: string, pendingId: string, patch: Pick<PendingTransaction, "attempts" | "status" | "lastError">) => Promise<void>;
+  changeOutbox: (
+    userId: string,
+    pendingId: string,
+    change: (record: PendingTransaction) => PendingTransaction | null,
+  ) => Promise<PendingTransaction | null>;
   clearUser: (userId: string) => Promise<void>;
 };
 
@@ -168,26 +171,26 @@ const indexedDbAdapter: OfflineStorageAdapter = {
       database.close();
     }
   },
-  async removeOutbox(userId, pendingId) {
+  async changeOutbox(userId, pendingId, change) {
     const database = await openDatabase();
     try {
       const transaction = database.transaction("outbox", "readwrite");
-      const outbox = transaction.objectStore("outbox");
-      const record = await requestResult(outbox.get(pendingId)) as PendingTransaction | undefined;
-      if (record?.userId === userId) outbox.delete(pendingId);
-      await transactionDone(transaction);
-    } finally {
-      database.close();
-    }
-  },
-  async updateOutbox(userId, pendingId, patch) {
-    const database = await openDatabase();
-    try {
-      const transaction = database.transaction("outbox", "readwrite");
+      const done = transactionDone(transaction);
       const store = transaction.objectStore("outbox");
-      const record = await requestResult(store.get(pendingId)) as PendingTransaction | undefined;
-      if (record?.userId === userId) store.put({ ...record, ...patch });
-      await transactionDone(transaction);
+      let previous: PendingTransaction | null = null;
+      const request = store.get(pendingId) as IDBRequest<PendingTransaction | undefined>;
+      // Keep the conditional write inside the request callback so the transaction
+      // stays active in IndexedDB implementations that close it between tasks.
+      request.onsuccess = () => {
+        const record = request.result;
+        if (record?.userId !== userId) return;
+        previous = record;
+        const next = change(record);
+        if (next === null) store.delete(record.id);
+        else if (next !== record) store.put(next);
+      };
+      await done;
+      return previous;
     } finally {
       database.close();
     }
@@ -278,7 +281,11 @@ export async function writeBenefitsCache(userId: string, benefits: PersonalBenef
   }
 }
 
-export async function enqueueTransaction(userId: string, draft: PersonalTransactionDraft): Promise<PendingTransaction> {
+export async function enqueueTransaction(
+  userId: string,
+  draft: PersonalTransactionDraft,
+  delivery: "unsent" | "uncertain" = "unsent",
+): Promise<PendingTransaction> {
   assertUserId(userId);
   const clientOperationId = draft.clientOperationId ?? stableId();
   const record: PendingTransaction = {
@@ -289,6 +296,7 @@ export async function enqueueTransaction(userId: string, draft: PersonalTransact
     attempts: 0,
     status: "pending",
     lastError: null,
+    delivery,
   };
   try {
     await requireAdapter().addOutbox(record);
@@ -298,32 +306,32 @@ export async function enqueueTransaction(userId: string, draft: PersonalTransact
   return record;
 }
 
-export async function listPendingTransactions(userId: string): Promise<PendingTransaction[]> {
+export async function listPendingTransactions(userId: string, reportError = false): Promise<PendingTransaction[]> {
   assertUserId(userId);
   try {
     const adapter = getAdapter();
-    if (!adapter) return [];
+    if (!adapter) throw new OfflineStorageUnavailableError();
     return (await adapter.listOutbox(userId))
       .filter((record) => record.userId === userId)
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
-  } catch {
+  } catch (error) {
+    if (reportError) throw unavailable(error);
     return [];
   }
 }
 
 export async function removePendingTransaction(userId: string, pendingId: string): Promise<void> {
-  assertUserId(userId);
-  try {
-    await requireAdapter().removeOutbox(userId, pendingId);
-  } catch (error) {
-    throw unavailable(error);
-  }
+  await changePendingTransaction(userId, pendingId, () => null);
 }
 
-export async function updatePendingTransaction(userId: string, pendingId: string, patch: Pick<PendingTransaction, "attempts" | "status" | "lastError">): Promise<void> {
+export async function changePendingTransaction(
+  userId: string,
+  pendingId: string,
+  change: (record: PendingTransaction) => PendingTransaction | null,
+): Promise<PendingTransaction | null> {
   assertUserId(userId);
   try {
-    await requireAdapter().updateOutbox(userId, pendingId, patch);
+    return await requireAdapter().changeOutbox(userId, pendingId, change);
   } catch (error) {
     throw unavailable(error);
   }

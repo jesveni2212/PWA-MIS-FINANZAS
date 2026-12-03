@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parsePersonalLedgerPayload } from "@/lib/finance/ledger-payload";
-import { loadPersonalLedger, normalizePurchaseItems, recordPersonalTransaction, validateOperationAccounts } from "@/lib/finance/personal-ledger";
+import { loadPersonalLedger, normalizePurchaseItems, recordPersonalTransaction, sendPersonalTransaction, validateOperationAccounts } from "@/lib/finance/personal-ledger";
 import type { PersonalAccount } from "@/lib/finance/types";
 import { createClient } from "@/lib/supabase/client";
 
@@ -39,6 +39,38 @@ describe("personal ledger helpers", () => {
       accounts: [{ ...accounts[0], ...emptyAccountExtras }],
       transactions: [{ id: "transaction-1", operationType: "expense", sourceAccountId: "cash-1", destinationAccountId: null, amount: 8500, currency: "PYG", occurredOn: "2026-09-01", category: null, note: null, merchant: null, items: [] }],
     });
+  });
+
+  it("keeps optional card dates when present and accepts the legacy days", () => {
+    const legacy = { id: "credit-1", space_id: "personal-1", account_type: "credit_card", institution: "Ueno",
+      name: "Visa", currency: "PYG", current_balance: "0", statement_closing_day: 17, payment_due_day: 5 };
+    const configured = { ...legacy, statement_closing_date: "2026-12-17", payment_due_date: "2027-01-05" };
+    const ledger = parsePersonalLedgerPayload({ accounts: [legacy, configured], transactions: [] });
+    expect(ledger.accounts[0]).toMatchObject({ closingDay: 17, dueDay: 5 });
+    expect(ledger.accounts[0]).not.toHaveProperty("statementClosingDate");
+    expect(ledger.accounts[1]).toMatchObject({ statementClosingDate: "2026-12-17", paymentDueDate: "2027-01-05" });
+  });
+
+  it("preserves a confirmed operation ID while accepting ledger rows without it", () => {
+    const original = { id: "tx", operation_type: "expense", source_account_id: "cash-1", destination_account_id: null,
+      amount: "1.25", occurred_on: "2026-09-01", category: null, note: null, merchant: null };
+    const { transactions } = parsePersonalLedgerPayload({
+      accounts: [],
+      transactions: [{ ...original, client_operation_id: "operation-1" }, { ...original, client_operation_id: null }, original],
+    });
+    expect(transactions.map((transaction) => transaction.clientOperationId)).toEqual(["operation-1", undefined, undefined]);
+  });
+
+  it("sends a queued retry to the server even if its original account is gone", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: "voided-original", error: null });
+    mockedCreateClient.mockReturnValue({ rpc } as never);
+    await expect(sendPersonalTransaction({
+      operationType: "expense", sourceAccountId: "deleted-account", destinationAccountId: null, amount: 1.25,
+      occurredOn: "2026-09-01", clientOperationId: "operation-1",
+    })).resolves.toBe("voided-original");
+    expect(rpc).toHaveBeenCalledWith("record_personal_transaction", expect.objectContaining({
+      p_source_account_id: "deleted-account", p_client_operation_id: "operation-1",
+    }));
   });
 
   it("normalizes structured purchase items", () => {

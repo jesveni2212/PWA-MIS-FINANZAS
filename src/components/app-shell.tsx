@@ -54,15 +54,29 @@ function FinanceSyncStatus() {
   const finance = useOptionalPersonalFinance();
   if (!finance) return null;
 
-  const label = finance.isSyncing
-    ? "Sincronizando…"
-    : finance.freshness === "offline"
-      ? "Sin conexión"
-      : finance.pendingCount > 0
-        ? `${finance.pendingCount} movimientos pendientes`
-        : "Actualizado ahora";
+  const label = finance.isSyncing ? "Sincronizando…"
+    : finance.freshness === "offline" ? "Sin conexión"
+    : finance.freshness === "cached" ? "Datos guardados"
+    : finance.pendingCount || finance.reviewCount ? "Movimientos por sincronizar"
+    : "Actualizado ahora";
+  const showAction = finance.freshness !== "server" || finance.pendingCount > 0 || finance.reviewCount > 0;
+  const counts = [
+    finance.pendingCount ? `${finance.pendingCount} pendientes` : "",
+    finance.reviewCount ? `${finance.reviewCount} a revisar` : "",
+  ].filter(Boolean).join(" · ");
 
-  return <p aria-live="polite" className="text-xs font-medium text-muted">{label}</p>;
+  return <div className="grid min-w-0 justify-items-start gap-1 text-xs text-muted">
+    <p aria-live="polite" className="font-medium">{label}{counts ? ` · ${counts}` : ""}</p>
+    {showAction && <button
+      className="min-h-11 rounded-xl border border-line bg-panel-raised px-3 text-xs font-semibold text-text hover:border-signal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal"
+      onClick={() => void finance.synchronize(true)}
+      type="button"
+    >Sincronizar</button>}
+    {finance.syncReport && <p role="status">
+      {finance.syncReport.syncedCount} enviados · {finance.syncReport.pendingCount} pendientes · {finance.syncReport.reviewCount} a revisar.
+      {" "}{finance.syncReport.updated ? "Datos actualizados." : "Datos sin actualizar."}
+    </p>}
+  </div>;
 }
 
 export function AppShell({ children, displayName, avatarPath = null, userId }: AppShellProps) {

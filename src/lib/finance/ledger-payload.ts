@@ -1,3 +1,4 @@
+import { isCivilDate } from "@/lib/finance/local-date";
 import type {
   AccountType,
   OperationType,
@@ -46,6 +47,12 @@ function optionalText(value: unknown): string | null {
   return value === null || value === undefined ? null : requiredText(value);
 }
 
+function optionalDate(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (!isCivilDate(value)) throw new Error(personalLedgerLoadError);
+  return value;
+}
+
 function nullableId(value: unknown): string | null {
   return nullableText(value);
 }
@@ -85,6 +92,8 @@ export function parsePersonalLedgerPayload(payload: unknown): PersonalLedger {
         creditLimit: optionalNumber(value.credit_limit),
         closingDay: optionalNumber(value.statement_closing_day),
         dueDay: optionalNumber(value.payment_due_day),
+        ...(value.statement_closing_date === undefined ? {} : { statementClosingDate: optionalDate(value.statement_closing_date) }),
+        ...(value.payment_due_date === undefined ? {} : { paymentDueDate: optionalDate(value.payment_due_date) }),
         paymentAccountId: optionalText(value.payment_account_id),
       };
     });
@@ -93,12 +102,14 @@ export function parsePersonalLedgerPayload(payload: unknown): PersonalLedger {
       if (!isRecord(value) || !isOperationType(value.operation_type)) throw new Error(personalLedgerLoadError);
       const sourceAccountId = nullableId(value.source_account_id);
       const destinationAccountId = nullableId(value.destination_account_id);
+      const clientOperationId = optionalText(value.client_operation_id);
       const items = value.items === undefined ? [] : value.items;
       if (!Array.isArray(items)) throw new Error(personalLedgerLoadError);
 
       return {
         id: requiredText(value.id),
         operationType: value.operation_type,
+        ...(clientOperationId === null ? {} : { clientOperationId }),
         sourceAccountId,
         destinationAccountId,
         amount: numberValue(value.amount),

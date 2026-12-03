@@ -97,71 +97,45 @@ function renderCard(userId: string) {
   );
 }
 
-function mockCardQueries({ purchasesFail = false, hasReminder = false }: {
-  purchasesFail?: boolean;
+function mockCardQueries({ statementFails = false, hasReminder = false }: {
+  statementFails?: boolean;
   hasReminder?: boolean;
 } = {}) {
-  const query = { eq: vi.fn(), gt: vi.fn() };
-  function purchaseQuery() {
-    let cursor: string | undefined;
-    return {
-      select: vi.fn().mockReturnThis(),
-      eq(column: string, value: string) {
-        query.eq(column, value);
-        return this;
-      },
-      gt(column: string, value: string) {
-        query.gt(column, value);
-        if (column === "id") cursor = value;
-        return this;
-      },
-      order: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockReturnThis(),
-      abortSignal: vi.fn(async () => {
-        if (!cursor) return { data: [{ id: "p1", amount: "30.01" }], error: null };
-        if (purchasesFail) return { data: null, error: { message: "unreachable" } };
-        return { data: cursor === "p1" ? [{ id: "p2", amount: "39.99" }] : [], error: null };
-      }),
-    };
-  }
-  const balances = {
-    select: vi.fn().mockReturnThis(),
-    eq: vi.fn().mockReturnThis(),
-    abortSignal: vi.fn().mockReturnThis(),
-    maybeSingle: vi.fn().mockResolvedValue({
-      data: { current_balance: "100.00", statement_closing_day: 20 },
-      error: null,
-    }),
-  };
+  const abortSignal = vi.fn().mockResolvedValue(statementFails
+    ? { data: null, error: { message: "unreachable" } }
+    : { data: "30.00", error: null });
+  const rpc = vi.fn().mockReturnValue({ abortSignal });
   const reminders = {
     select: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
     limit: vi.fn().mockResolvedValue({ data: hasReminder ? [{ id: "reminder-1" }] : [], error: null }),
   };
-  const from = vi.fn((table: string) => table === "personal_transactions" ? purchaseQuery() : table === "personal_account_balances" ? balances : reminders);
-  mockedCreateClient.mockReturnValue({ from } as never);
-  return { from, query, reminders };
+  const from = vi.fn().mockReturnValue(reminders);
+  mockedCreateClient.mockReturnValue({ rpc, from } as never);
+  return { from, rpc, reminders };
 }
 
 describe("Card statements and reminders", () => {
-  it("requests all matching purchases even when the ledger list has none and masks the number", async () => {
-    const { query } = mockCardQueries();
+  it("loads the estimate in one RPC and shows each pair with its own due date", async () => {
+    const { from, rpc } = mockCardQueries();
     renderCard("statement-pages");
 
     expect(await screen.findByText(/USD\s+30,00/)).toBeInTheDocument();
     expect(screen.getByText(/5678/, { selector: "p" })).toHaveTextContent("•••• 5678");
-    expect(query.eq).toHaveBeenCalledWith("operation_type", "card_purchase");
-    expect(query.eq).toHaveBeenCalledWith("source_account_id", "credit-1");
-    expect(query.gt).toHaveBeenCalledWith("occurred_on", "2026-10-20");
-    expect(query.gt).toHaveBeenCalledWith("id", "p1");
+    expect(rpc).toHaveBeenCalledWith("get_card_statement_amount", {
+      p_account_id: "credit-1", p_closing_on: "2026-10-20", p_today: "2026-11-07",
+    });
+    expect(from).not.toHaveBeenCalled();
+    expect(screen.getByText(/Extracto cerrado el 20\/10\/2026/)).toHaveTextContent(/importe estimado.*05\/11\/2026/);
+    expect(screen.getByText("Próximo cierre 20/11/2026, vence 05/12/2026.")).toBeInTheDocument();
   });
 
   it("shows no statement amount after a query error", async () => {
-    mockCardQueries({ purchasesFail: true });
+    mockCardQueries({ statementFails: true });
     renderCard("statement-failure");
 
     expect(await screen.findByText(/no pudimos calcular el importe del extracto/i)).toBeInTheDocument();
-    expect(screen.queryByText(/para evitar intereses/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/importe estimado/i)).not.toBeInTheDocument();
   });
 
   it("hides a loaded statement immediately when the browser goes offline", async () => {

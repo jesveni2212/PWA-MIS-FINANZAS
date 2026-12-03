@@ -5,17 +5,17 @@ import { useEffect, useState } from "react";
 
 import { MoneyValue } from "@/components/ui/money-value";
 import { accountLabel, daysUntil, type CardCycle } from "@/lib/finance/card-cycle";
+import { formatCivilDate } from "@/lib/finance/local-date";
 import { formatMoneyInput } from "@/lib/finance/money";
 import { loadCardStatementAmount } from "@/lib/finance/personal-ledger";
-import { roundMoneyDraft } from "@/lib/finance/personal-ledger-decimal";
+import { minorUnitsToDecimal, roundMoneyDraft, roundToMinorUnits } from "@/lib/finance/personal-ledger-decimal";
 import type { PersonalAccount } from "@/lib/finance/types";
 
 type AccountCardProps = {
   account: PersonalAccount;
   hidden: boolean;
-  /** Statement cycle for credit cards with closing and due days configured. */
   cycle?: CardCycle | null;
-  today?: string;
+  today: string;
   statementRevision?: string | null;
   reminderLocked?: boolean;
   paymentAccount?: PersonalAccount | null;
@@ -25,7 +25,6 @@ type AccountCardProps = {
   onCreateReminder?: () => void | Promise<void>;
 };
 
-const formatDay = (iso: string) => new Date(`${iso}T00:00:00.000Z`).toLocaleDateString("es-PY", { day: "numeric", month: "long", timeZone: "UTC" });
 const buttonClass = "rounded-lg border border-border px-3 py-1.5 text-sm font-semibold hover:border-signal";
 
 export function AccountCard({
@@ -34,9 +33,9 @@ export function AccountCard({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [connection, setConnection] = useState({ online: true, revision: 0 });
   const [statement, setStatement] = useState<{ key: string; amount: string | null } | null>(null);
-  const { id, spaceId, closingDay } = account;
-  const lastClosing = cycle?.lastClosing;
-  const statementKey = JSON.stringify([id, spaceId, closingDay, lastClosing, statementRevision, connection.revision]);
+  const { id } = account;
+  const lastClosing = cycle?.statement.closing;
+  const statementKey = JSON.stringify([id, lastClosing, today, statementRevision, connection.revision]);
 
   useEffect(() => {
     const updateConnection = () => setConnection((previous) => ({
@@ -56,20 +55,26 @@ export function AccountCard({
 
     const controller = new AbortController();
     async function load(closing: string) {
-      const amount = await loadCardStatementAmount({ id, spaceId, closingDay }, closing, controller.signal).catch(() => null);
+      const amount = await loadCardStatementAmount(id, closing, today, controller.signal).catch(() => null);
       if (!controller.signal.aborted) setStatement({ key: statementKey, amount });
     }
     void load(lastClosing);
     return () => controller.abort();
-  }, [closingDay, connection.online, id, lastClosing, spaceId, statementKey]);
+  }, [connection.online, id, lastClosing, statementKey, today]);
 
   const statementLoading = connection.online && statement?.key !== statementKey;
   const amountToPay = connection.online && statement?.key === statementKey ? statement.amount : null;
   const statementAmount = amountToPay === null ? null : roundMoneyDraft(amountToPay, account.currency === "PYG" ? 0 : 2);
   const isCreditCard = account.accountType === "credit_card";
   const label = isCreditCard ? "Tarjeta de crédito" : account.accountType === "cash" ? "Efectivo disponible" : "Cuenta disponible";
-  const daysToDue = cycle && today ? daysUntil(cycle.dueDate, today) : null;
-  const dueSoon = daysToDue !== null && daysToDue <= 5 && amountToPay !== null && amountToPay !== "0.00";
+  const daysToDue = cycle ? daysUntil(cycle.statement.due, today) : null;
+  const dueSoon = daysToDue !== null && daysToDue >= 0 && daysToDue <= 5 && /[1-9]/.test(statementAmount ?? "");
+  const creditLimit = !account.creditLimit ? null : roundToMinorUnits(String(account.creditLimit), 2);
+  const cardDebt = roundToMinorUnits(String(account.currentBalance), 2);
+  const available = creditLimit !== null && cardDebt !== null ? creditLimit - cardDebt : null;
+  const availableAmount = available === null ? null : roundMoneyDraft(
+    minorUnitsToDecimal(available > 0n ? available : 0n, 2), account.currency === "PYG" ? 0 : 2,
+  );
   const cardDigits = account.accountNumber?.replace(/\D/g, "").slice(-4);
   const shownNumber = isCreditCard ? cardDigits && `•••• ${cardDigits}` : account.accountNumber;
   const cardLink = (type: "card_purchase" | "card_payment") => `/movimientos?tipo=${type}&cuenta=${account.id}`;
@@ -78,18 +83,16 @@ export function AccountCard({
     <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">{label}</p><h3 className="mt-2 text-lg font-semibold">{account.accountType === "cash" ? account.name : `${account.institution} · ${account.name}`}</h3>{shownNumber ? <p className="mt-1 text-sm text-muted">N.º {shownNumber}</p> : null}</div><span className={isCreditCard ? "rounded-full bg-danger/15 px-2 py-1 text-xs font-semibold text-danger" : "rounded-full bg-brand-soft px-2 py-1 text-xs font-semibold text-signal"}>{isCreditCard ? "Deuda" : "Disponible"}</span></div>
     <div className="flex items-end justify-between gap-3"><p className="text-sm text-muted">{isCreditCard ? "Por pagar" : "Saldo actual"}</p><MoneyValue amount={account.currentBalance} className="text-xl font-semibold tracking-tight" currency={account.currency} hidden={hidden} /></div>
     {isCreditCard ? <div className="grid gap-1 text-sm text-muted">
-      {account.creditLimit ? <p className="flex justify-between gap-3"><span>Disponible para gastar</span><MoneyValue amount={Math.max(0, account.creditLimit - account.currentBalance)} currency={account.currency} hidden={hidden} /></p> : null}
+      {availableAmount !== null ? <p className="flex justify-between gap-3"><span>Disponible para gastar</span>{hidden ? <span aria-label="Saldo oculto">••••••</span> : <span>{account.currency} {formatMoneyInput(availableAmount)}</span>}</p> : null}
       {paymentAccount ? <p>Se paga desde {accountLabel(paymentAccount)}</p> : null}
       {cycle ? <>
-        <p>Cierra el {formatDay(cycle.nextClosing)} · vence el {formatDay(cycle.dueDate)}</p>
-        {statementAmount === null ? (
-          <p role="status">{statementLoading ? "Calculando el importe del extracto…" : "No pudimos calcular el importe del extracto."}</p>
-        ) : (
-          <p className={dueSoon ? "font-semibold text-danger" : undefined} role={dueSoon ? "status" : undefined}>
-            Pagá {hidden ? <span aria-label="Saldo oculto">••••••</span> : <span>{account.currency} {formatMoneyInput(statementAmount)}</span>} antes del {formatDay(cycle.dueDate)}
-            {daysToDue !== null && daysToDue >= 0 ? ` (${daysToDue === 0 ? "vence hoy" : `faltan ${daysToDue} d.`})` : ""} para evitar intereses.
-          </p>
-        )}
+        <p className={dueSoon ? "font-semibold text-danger" : undefined}>
+          Extracto cerrado el {formatCivilDate(cycle.statement.closing)}{cycle.statement.estimated ? " (fecha estimada)" : ""}:
+          {statementAmount === null ? " vence el " : <> pagá {hidden ? <span aria-label="Saldo oculto">••••••</span> : <span>{account.currency} {formatMoneyInput(statementAmount)}</span>} (importe estimado) antes del </>}
+          <time dateTime={cycle.statement.due}>{formatCivilDate(cycle.statement.due)}</time>.
+        </p>
+        {statementAmount === null ? <p role="status">{statementLoading ? "Calculando el importe del extracto…" : "No pudimos calcular el importe del extracto."}</p> : null}
+        <p>Próximo cierre {formatCivilDate(cycle.next.closing)}, vence {formatCivilDate(cycle.next.due)}.</p>
       </> : <p>Configurá cierre y vencimiento para ver cuánto y cuándo pagar.</p>}
     </div> : null}
     {actionMessage ? <p aria-live="polite" className="text-sm text-signal">{actionMessage}</p> : null}

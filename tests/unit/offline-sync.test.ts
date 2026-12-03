@@ -1,62 +1,81 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { syncPendingTransactions, type PendingTransaction } from "@/lib/offline/sync";
+import { canDiscardPending, syncPendingTransactions, type PendingTransaction } from "@/lib/offline/sync";
 
-const pending = (id: string, createdAt: string, status: PendingTransaction["status"] = "pending"): PendingTransaction => ({
+const pending = (id: string, delivery?: PendingTransaction["delivery"]): PendingTransaction => ({
   id,
   userId: "user-1",
-  draft: { operationType: "expense", sourceAccountId: "cash-1", destinationAccountId: null, amount: 10, occurredOn: "2026-09-09", clientOperationId: `${id}-0000-4000-8000-000000000000` },
-  createdAt,
+  draft: { operationType: "expense", sourceAccountId: "cash-1", destinationAccountId: null, amount: 10, occurredOn: "2026-09-09", clientOperationId: id },
+  createdAt: "2026-09-09T00:00:00.000Z",
   attempts: 0,
-  status,
+  status: "pending",
   lastError: null,
+  delivery,
 });
 
+function dependencies() {
+  return {
+    claim: vi.fn(async (record: PendingTransaction): Promise<PendingTransaction | null> => record),
+    send: vi.fn().mockResolvedValue("transaction-1"),
+    confirm: vi.fn(),
+    update: vi.fn(),
+  };
+}
+
 describe("syncPendingTransactions", () => {
-  beforeEach(() => vi.unstubAllGlobals());
+  beforeEach(() => vi.stubGlobal("navigator", { onLine: true }));
 
-  it("sends one pending operation at a time in created order", async () => {
-    const send = vi.fn().mockResolvedValue("transaction-1");
-    const remove = vi.fn();
-    const records = [pending("later", "2026-09-09T00:00:01.000Z"), pending("first", "2026-09-09T00:00:00.000Z")];
+  it("claims each row before sending and skips rows removed by another tab", async () => {
+    const outbox = dependencies();
+    const discarded = pending("discarded", "unsent");
+    const first = pending("first");
+    const later = pending("later");
 
-    await expect(syncPendingTransactions("user-1", { list: vi.fn().mockResolvedValue(records), send, remove, update: vi.fn() })).resolves.toEqual({ syncedCount: 2, pendingCount: 0, reviewCount: 0 });
-    expect(send.mock.calls.map(([draft]) => draft.clientOperationId)).toEqual([
-      "first-0000-4000-8000-000000000000",
-      "later-0000-4000-8000-000000000000",
-    ]);
-    expect(remove.mock.calls).toEqual([["user-1", "first"], ["user-1", "later"]]);
+    outbox.claim.mockImplementationOnce(async () => null);
+    await expect(syncPendingTransactions([discarded, first, later], outbox)).resolves.toBeUndefined();
+
+    expect(outbox.send.mock.calls.map(([draft]) => draft.clientOperationId)).toEqual(["first", "later"]);
+    expect(outbox.confirm.mock.calls).toEqual([[first], [later]]);
+    expect(outbox.claim.mock.invocationCallOrder[1]).toBeLessThan(outbox.send.mock.invocationCallOrder[0]);
+    expect(outbox.confirm.mock.invocationCallOrder[0]).toBeLessThan(outbox.send.mock.invocationCallOrder[1]);
   });
 
-  it("retains a retryable error and stops before later operations", async () => {
-    const retry = pending("retry", "2026-09-09T00:00:00.000Z");
-    const review = pending("review", "2026-09-09T00:00:01.000Z");
-    const update = vi.fn();
-    const send = vi.fn().mockRejectedValueOnce(new TypeError("network down")).mockRejectedValueOnce(Object.assign(new Error("invalid payload"), { status: 400 }));
+  it("retains an uncertain result and stops before later operations", async () => {
+    const outbox = dependencies();
+    const retry = pending("retry", "unsent");
+    outbox.send.mockRejectedValueOnce(new TypeError("network down"));
 
-    await expect(syncPendingTransactions("user-1", { list: vi.fn().mockResolvedValue([review, retry]), send, remove: vi.fn(), update })).resolves.toEqual({ syncedCount: 0, pendingCount: 2, reviewCount: 0 });
-    expect(update).toHaveBeenNthCalledWith(1, "user-1", "retry", { attempts: 1, status: "pending", lastError: "network down" });
-    expect(send).toHaveBeenCalledTimes(1);
+    await expect(syncPendingTransactions([retry, pending("later")], outbox)).resolves.toBeUndefined();
+
+    expect(outbox.update).toHaveBeenCalledWith(retry, { status: "pending", lastError: "network down", delivery: "uncertain" });
+    expect(outbox.send).toHaveBeenCalledTimes(1);
+    expect(outbox.confirm).not.toHaveBeenCalled();
   });
 
-  it("marks a non-retryable error for review when it is first in order", async () => {
-    const update = vi.fn();
-    const record = pending("review", "2026-09-09T00:00:00.000Z");
+  it("allows local discard only after a definitive first rejection or before any send", async () => {
+    const outbox = dependencies();
+    const fresh = pending("fresh", "unsent");
+    const legacy = pending("legacy");
+    const rejected = Object.assign(new Error("invalid payload"), { rejected: true });
+    outbox.send.mockRejectedValue(rejected);
 
-    await expect(syncPendingTransactions("user-1", {
-      list: vi.fn().mockResolvedValue([record]),
-      send: vi.fn().mockRejectedValue(Object.assign(new Error("invalid payload"), { status: 400 })),
-      remove: vi.fn(),
-      update,
-    })).resolves.toEqual({ syncedCount: 0, pendingCount: 0, reviewCount: 1 });
-    expect(update).toHaveBeenCalledWith("user-1", "review", { attempts: 0, status: "review", lastError: "invalid payload" });
+    await expect(syncPendingTransactions([fresh, legacy], outbox)).resolves.toBeUndefined();
+
+    expect(outbox.update).toHaveBeenCalledWith(fresh, { status: "review", lastError: "invalid payload", delivery: "rejected" });
+    expect(outbox.update).toHaveBeenCalledWith(legacy, { status: "review", lastError: "invalid payload", delivery: "uncertain" });
+    expect(canDiscardPending(fresh)).toBe(true);
+    expect(canDiscardPending(legacy)).toBe(false);
+    expect(canDiscardPending(pending("timeout", "uncertain"))).toBe(false);
+    expect(canDiscardPending(pending("rejected", "rejected"))).toBe(true);
   });
 
-  it("does not send when the browser reports offline", async () => {
+  it("does not claim or send when the browser reports offline", async () => {
     vi.stubGlobal("navigator", { onLine: false });
-    const send = vi.fn();
+    const outbox = dependencies();
 
-    await expect(syncPendingTransactions("user-1", { list: vi.fn().mockResolvedValue([pending("one", "2026-09-09T00:00:00.000Z")]), send, remove: vi.fn(), update: vi.fn() })).resolves.toEqual({ syncedCount: 0, pendingCount: 1, reviewCount: 0 });
-    expect(send).not.toHaveBeenCalled();
+    await expect(syncPendingTransactions([pending("one")], outbox)).resolves.toBeUndefined();
+
+    expect(outbox.claim).not.toHaveBeenCalled();
+    expect(outbox.send).not.toHaveBeenCalled();
   });
 });

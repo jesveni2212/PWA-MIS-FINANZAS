@@ -1,3 +1,4 @@
+import { todayInParaguay } from "@/lib/finance/local-date";
 import { redirect } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
@@ -14,8 +15,7 @@ export default async function BeneficiosPage({ searchParams }: { searchParams: P
   if (!session) redirect("/acceso");
 
   const periodo = (await searchParams).periodo;
-  const now = new Date();
-  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const currentMonth = todayInParaguay().slice(0, 7);
   const month = typeof periodo === "string" && /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(periodo) ? periodo : currentMonth;
   const periodStart = `${month}-01`;
   const [financeResult, benefitsResult] = await Promise.allSettled([

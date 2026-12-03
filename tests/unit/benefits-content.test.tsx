@@ -128,7 +128,7 @@ describe("BenefitsContent", () => {
     expect(screen.getByRole("form", { name: "Duplicar beneficio" })).toBeInTheDocument();
     expect(screen.getByLabelText("Comercio")).toHaveValue(benefit.merchantName);
     expect(screen.getByLabelText("QR")).toBeChecked();
-    expect(screen.getByLabelText("Desde", { exact: true })).toHaveValue("2026-10-01");
+    expect(screen.getByLabelText("Desde", { exact: true })).toHaveValue("01/10/2026");
     fireEvent.change(screen.getByLabelText("Comercio"), { target: { value: "Otro comercio" } });
     fireEvent.click(screen.getByLabelText("Apple Pay / Google Pay"));
     fireEvent.click(screen.getByRole("button", { name: "Guardar beneficio" }));

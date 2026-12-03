@@ -1,3 +1,4 @@
+import { minorUnitsToDecimal, roundToMinorUnits } from "@/lib/finance/personal-ledger-decimal";
 import { normalizePurchaseItems } from "@/lib/finance/personal-ledger";
 import type { PersonalLedger, PersonalTransaction, PersonalTransactionDraft } from "@/lib/finance/types";
 
@@ -16,10 +17,12 @@ export function applyPendingTransaction(ledger: PersonalLedger, draft: PersonalT
   const accounts = ledger.accounts.map((account) => ({ ...account }));
   const source = draft.sourceAccountId ? accounts.find((account) => account.id === draft.sourceAccountId) : undefined;
   const destination = draft.destinationAccountId ? accounts.find((account) => account.id === draft.destinationAccountId) : undefined;
-  const amount = draft.amount;
-  const deltas = new Map<string, number>();
-  const addDelta = (accountId: string | null, delta: number) => {
-    if (accountId) deltas.set(accountId, (deltas.get(accountId) ?? 0) + delta);
+  const amount = roundToMinorUnits(String(draft.amount), 2);
+  if (amount === null) return ledger;
+
+  const deltas = new Map<string, bigint>();
+  const addDelta = (accountId: string | null, delta: bigint) => {
+    if (accountId) deltas.set(accountId, (deltas.get(accountId) ?? 0n) + delta);
   };
 
   if (draft.operationType === "income") addDelta(draft.destinationAccountId, amount);
@@ -41,7 +44,7 @@ export function applyPendingTransaction(ledger: PersonalLedger, draft: PersonalT
     operationType: draft.operationType,
     sourceAccountId: draft.sourceAccountId,
     destinationAccountId: draft.destinationAccountId,
-    amount,
+    amount: draft.amount,
     currency: source?.currency ?? destination?.currency ?? null,
     occurredOn: draft.occurredOn,
     category: nullableText(draft.category),
@@ -51,7 +54,12 @@ export function applyPendingTransaction(ledger: PersonalLedger, draft: PersonalT
   };
 
   return {
-    accounts: accounts.map((account) => ({ ...account, currentBalance: account.currentBalance + (deltas.get(account.id) ?? 0) })),
+    accounts: accounts.map((account) => {
+      const delta = deltas.get(account.id);
+      const balance = roundToMinorUnits(String(account.currentBalance), 2);
+      return delta === undefined || balance === null ? account
+        : { ...account, currentBalance: Number(minorUnitsToDecimal(balance + delta, 2)) };
+    }),
     transactions: [transaction, ...ledger.transactions.map((existing) => ({ ...existing, items: [...existing.items] }))],
   };
 }

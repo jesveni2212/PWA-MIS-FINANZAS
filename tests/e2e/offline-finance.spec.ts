@@ -1,3 +1,4 @@
+import { formatCivilDate } from "../../src/lib/finance/local-date";
 import { authenticatedTest, expect } from "./fixtures/authenticated";
 
 const weekdayLabels = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
@@ -76,7 +77,7 @@ authenticatedTest.describe("finanzas híbridas", () => {
     await authenticatedPage.goto("/movimientos?tipo=card_purchase");
     await authenticatedPage.getByLabel("Tarjeta de crédito").selectOption(cardId);
     await authenticatedPage.getByLabel("Importe").fill("50000");
-    await authenticatedPage.getByLabel("Fecha").fill(dates.occurredOn);
+    await authenticatedPage.getByLabel("Fecha").fill(formatCivilDate(dates.occurredOn));
     await authenticatedPage.getByLabel("Comercio", { exact: true }).fill(merchant);
     await expect(authenticatedPage.getByRole("status").filter({ hasText: "Beneficio encontrado" })).toBeVisible();
 

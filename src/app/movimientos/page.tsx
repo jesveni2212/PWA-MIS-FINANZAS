@@ -1,3 +1,4 @@
+import { todayInParaguay } from "@/lib/finance/local-date";
 import { redirect } from "next/navigation";
 
 import { AppShell } from "@/components/app-shell";
@@ -16,8 +17,7 @@ export default async function MovimientosPage({ searchParams }: { searchParams: 
   const session = await getServerSessionData();
   if (!session) redirect("/acceso");
 
-  const now = new Date();
-  const periodStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+  const periodStart = `${todayInParaguay().slice(0, 7)}-01`;
   const [ledgerResult, benefitsResult] = await Promise.allSettled([
     loadPersonalLedgerServer(50),
     loadPersonalBenefitsServer(periodStart),

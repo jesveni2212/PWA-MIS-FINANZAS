@@ -26,7 +26,11 @@ export function AccountsContent() {
   useEffect(() => {
     const updateToday = () => setToday(todayInParaguay());
     window.addEventListener("focus", updateToday);
-    return () => window.removeEventListener("focus", updateToday);
+    const interval = window.setInterval(updateToday, 60_000);
+    return () => {
+      window.removeEventListener("focus", updateToday);
+      window.clearInterval(interval);
+    };
   }, []);
   const reloadAccounts = useCallback(async () => {
     setRefreshing(true);
@@ -57,7 +61,9 @@ export function AccountsContent() {
   }
 
   async function createPaymentReminder(account: PersonalAccount) {
-    if (!account.dueDay || reminderLocks.current.has(account.id)) return;
+    const currentDate = todayInParaguay();
+    const cycle = calculateCardCycle(account, currentDate);
+    if (!cycle || reminderLocks.current.has(account.id)) return;
     reminderLocks.current.add(account.id);
     setLockedReminders(new Set(reminderLocks.current));
     const name = `Pago de tarjeta ${accountLabel(account)}`;
@@ -75,8 +81,8 @@ export function AccountsContent() {
         category: "Tarjeta de crédito",
         amount: null,
         currency: null,
-        recurrenceRule: { type: "monthly", day: account.dueDay },
-        startDate: nextCardPaymentDate(todayInParaguay(), account.dueDay),
+        recurrenceRule: { type: "monthly", day: cycle.dueDay },
+        startDate: nextCardPaymentDate(cycle, currentDate),
         notifyDaysBefore: 3,
         timezone: PARAGUAY_TIME_ZONE,
       });

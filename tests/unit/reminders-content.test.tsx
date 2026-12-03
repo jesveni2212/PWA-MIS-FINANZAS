@@ -40,7 +40,7 @@ describe("RemindersContent", () => {
 
   it("allows postponing the concrete occurrence", async () => {
     render(<RemindersContent initialReminders={[pendingReminder]} />);
-    fireEvent.change(screen.getByLabelText("Nueva fecha"), { target: { value: "2999-10-01" } });
+    fireEvent.change(screen.getByLabelText("Nueva fecha"), { target: { value: "01/10/2999" } });
     fireEvent.click(screen.getByRole("button", { name: "Posponer" }));
     await waitFor(() => expect(postponeReminderOccurrence).toHaveBeenCalledWith("occ-1", "2999-10-01"));
   });

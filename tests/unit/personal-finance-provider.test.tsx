@@ -1,29 +1,33 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PersonalFinanceProvider, usePersonalFinance } from "@/components/finance/personal-finance-provider";
+import { PersonalFinanceProvider, usePersonalFinance, type PersonalFinanceContextValue } from "@/components/finance/personal-finance-provider";
+import type { PendingTransaction } from "@/lib/offline/sync";
 
-const { enqueueTransaction, listPendingTransactions, loadPersonalLedger, readLedgerCache, recordPersonalTransaction, removePendingTransaction, updatePendingTransaction, writeLedgerCache } = vi.hoisted(() => ({
+const { enqueueTransaction, listPendingTransactions, loadPersonalLedger, readLedgerCache, sendPersonalTransaction, removePendingTransaction, changePendingTransaction, lookupPersonalTransactionOperation, writeLedgerCache } = vi.hoisted(() => ({
   enqueueTransaction: vi.fn(),
   listPendingTransactions: vi.fn().mockResolvedValue([]),
   loadPersonalLedger: vi.fn(),
   readLedgerCache: vi.fn().mockResolvedValue(null),
-  recordPersonalTransaction: vi.fn(),
+  sendPersonalTransaction: vi.fn(),
+  lookupPersonalTransactionOperation: vi.fn(),
   removePendingTransaction: vi.fn(),
-  updatePendingTransaction: vi.fn(),
+  changePendingTransaction: vi.fn(),
   writeLedgerCache: vi.fn(),
 }));
 
 vi.mock("@/lib/finance/personal-ledger", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/finance/personal-ledger")>(),
   loadPersonalLedger,
-  recordPersonalTransaction,
+  sendPersonalTransaction,
+  lookupPersonalTransactionOperation,
 }));
 vi.mock("@/lib/offline/storage", () => ({
   enqueueTransaction,
   listPendingTransactions,
   removePendingTransaction,
-  updatePendingTransaction,
+  changePendingTransaction,
   writeLedgerCache,
   readLedgerCache,
   OfflineStorageUnavailableError: class OfflineStorageUnavailableError extends Error {},
@@ -83,6 +87,19 @@ function SyncRevisionAndPendingReader() {
   </>;
 }
 
+const outbox = new Map<string, PendingTransaction>();
+
+function seedOutbox(records: PendingTransaction[]) {
+  for (const record of records) outbox.set(record.id, record);
+}
+
+let finance: PersonalFinanceContextValue;
+function FinanceReader() {
+  const value = usePersonalFinance();
+  useEffect(() => { finance = value; }, [value]);
+  return null;
+}
+
 describe("PersonalFinanceProvider", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
@@ -91,14 +108,28 @@ describe("PersonalFinanceProvider", () => {
     listPendingTransactions.mockReset();
     loadPersonalLedger.mockReset();
     readLedgerCache.mockReset();
-    recordPersonalTransaction.mockReset();
+    sendPersonalTransaction.mockReset();
     removePendingTransaction.mockReset();
-    updatePendingTransaction.mockReset();
+    changePendingTransaction.mockReset();
+    lookupPersonalTransactionOperation.mockReset();
+    lookupPersonalTransactionOperation.mockResolvedValue(null);
     writeLedgerCache.mockReset();
-    listPendingTransactions.mockResolvedValue([]);
+    outbox.clear();
+    listPendingTransactions.mockImplementation(async (userId: string) => [...outbox.values()].filter((record) => record.userId === userId));
+    changePendingTransaction.mockImplementation(async (
+      userId: string, id: string, change: (record: PendingTransaction) => PendingTransaction | null,
+    ) => {
+      const previous = outbox.get(id);
+      if (previous?.userId !== userId) return null;
+      const next = change(previous);
+      if (next) outbox.set(id, next);
+      else outbox.delete(id);
+      return previous;
+    });
+    removePendingTransaction.mockImplementation(async (_userId: string, id: string) => { outbox.delete(id); });
     loadPersonalLedger.mockResolvedValue(initialLedger);
     readLedgerCache.mockResolvedValue(null);
-    recordPersonalTransaction.mockResolvedValue("transaction-1");
+    sendPersonalTransaction.mockResolvedValue("transaction-1");
   });
 
   afterEach(() => cleanup());
@@ -160,9 +191,9 @@ describe("PersonalFinanceProvider", () => {
     await waitFor(() => expect(screen.getByText("CachÃ© local")).toBeInTheDocument());
   });
 
-  it("keeps an offline movement in memory with an optimistic balance and pending count", async () => {
+  it("keeps an offline movement and its optimistic balance while the outbox loads", async () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
-    enqueueTransaction.mockResolvedValueOnce({
+    const stored: PendingTransaction = {
       id: "pending-1",
       userId: "user-offline",
       draft: { operationType: "expense", sourceAccountId: "account-1", destinationAccountId: null, amount: 100, occurredOn: "2026-09-09", clientOperationId: "22222222-2222-4222-8222-222222222222" },
@@ -170,6 +201,11 @@ describe("PersonalFinanceProvider", () => {
       attempts: 0,
       status: "pending",
       lastError: null,
+      delivery: "unsent",
+    };
+    enqueueTransaction.mockImplementationOnce(async () => {
+      seedOutbox([stored]);
+      return stored;
     });
     vi.stubGlobal("crypto", { randomUUID: vi.fn().mockReturnValue("22222222-2222-4222-8222-222222222222") });
 
@@ -182,7 +218,7 @@ describe("PersonalFinanceProvider", () => {
 
     await waitFor(() => expect(screen.getByText("499900")).toBeInTheDocument());
     expect(screen.getByText("pendientes: 1")).toBeInTheDocument();
-    expect(enqueueTransaction).toHaveBeenCalledWith("user-offline", expect.objectContaining({ clientOperationId: "22222222-2222-4222-8222-222222222222" }));
+    expect(enqueueTransaction).toHaveBeenCalledWith("user-offline", expect.objectContaining({ clientOperationId: "22222222-2222-4222-8222-222222222222" }), "unsent");
   });
 
   it("uses a newer in-memory snapshot but never replaces a newer server snapshot", async () => {
@@ -302,7 +338,7 @@ describe("PersonalFinanceProvider", () => {
   it("resets visible ledger and pending state when the active user changes", async () => {
     loadPersonalLedger.mockImplementation(() => new Promise(() => undefined));
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
-    listPendingTransactions.mockResolvedValueOnce([{
+    seedOutbox([{
       id: "pending-a", userId: "user-a", draft: { operationType: "expense", sourceAccountId: "account-1", destinationAccountId: null, amount: 1, occurredOn: "2026-09-09", clientOperationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }, createdAt: "2026-09-09T00:00:00.000Z", attempts: 0, status: "pending", lastError: null,
     }]);
     const firstLedger = { ...initialLedger, accounts: [{ ...initialLedger.accounts[0]!, name: "Cuenta A" }] };
@@ -339,8 +375,8 @@ describe("PersonalFinanceProvider", () => {
 
   it("shares one in-flight synchronization pass across repeated browser events", async () => {
     let completeSend!: (value: string) => void;
-    recordPersonalTransaction.mockImplementation(() => new Promise<string>((resolve) => { completeSend = resolve; }));
-    listPendingTransactions.mockResolvedValueOnce([{
+    sendPersonalTransaction.mockImplementation(() => new Promise<string>((resolve) => { completeSend = resolve; }));
+    seedOutbox([{
       id: "pending-sync", userId: "user-sync", draft: { operationType: "expense", sourceAccountId: "account-1", destinationAccountId: null, amount: 1, occurredOn: "2026-09-09", clientOperationId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }, createdAt: "2026-09-09T00:00:00.000Z", attempts: 0, status: "pending", lastError: null,
     }]);
 
@@ -349,22 +385,76 @@ describe("PersonalFinanceProvider", () => {
         <LedgerAndPendingReader />
       </PersonalFinanceProvider>,
     );
-    await waitFor(() => expect(recordPersonalTransaction).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(sendPersonalTransaction).toHaveBeenCalledTimes(1));
     window.dispatchEvent(new Event("online"));
     window.dispatchEvent(new Event("online"));
-    expect(recordPersonalTransaction).toHaveBeenCalledTimes(1);
+    expect(sendPersonalTransaction).toHaveBeenCalledTimes(1);
 
     completeSend("transaction-1");
     await waitFor(() => expect(screen.getByText("Caja / pendientes: 0")).toBeInTheDocument());
+  });
+
+  it("joins a manual sync to the automatic pass and refreshes once with an empty outbox", async () => {
+    let finish!: (value: typeof initialLedger) => void;
+    loadPersonalLedger.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    render(
+      <PersonalFinanceProvider initialLedger={initialLedger} initialLedgerUpdatedAt={null} userId="user-manual-sync">
+        <FinanceReader />
+      </PersonalFinanceProvider>,
+    );
+    await waitFor(() => expect(loadPersonalLedger).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      const first = finance.synchronize(true);
+      expect(finance.synchronize()).toBe(first);
+      finish(initialLedger);
+      await expect(first).resolves.toEqual({ syncedCount: 0, pendingCount: 0, reviewCount: 0, updated: true });
+    });
+    expect(loadPersonalLedger).toHaveBeenCalledTimes(1);
+    expect(finance.syncReport?.updated).toBe(true);
+  });
+
+  it("keeps an operation claimed by another tab until the reservation confirms its outcome", async () => {
+    const operation: PendingTransaction = {
+      id: "pending-discard", userId: "user-discard", createdAt: "2026-09-09T00:00:00.000Z",
+      attempts: 0, status: "pending", lastError: null, delivery: "unsent",
+      draft: { operationType: "expense", sourceAccountId: "account-1", destinationAccountId: null, amount: 1,
+        occurredOn: "2026-09-09", clientOperationId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc" },
+    };
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    seedOutbox([operation]);
+    render(
+      <PersonalFinanceProvider initialLedger={initialLedger} initialLedgerUpdatedAt={null} userId="user-discard">
+        <FinanceReader />
+      </PersonalFinanceProvider>,
+    );
+    await waitFor(() => expect(finance.pendingCount).toBe(1));
+    outbox.set(operation.id, { ...operation, attempts: 1, delivery: "uncertain" });
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+
+    await act(async () => {
+      await expect(finance.discardTransaction(operation.draft.clientOperationId)).rejects.toThrow(/confirmar el resultado/i);
+    });
+    expect(outbox.has(operation.id)).toBe(true);
+    expect(removePendingTransaction).not.toHaveBeenCalled();
+    expect(lookupPersonalTransactionOperation).toHaveBeenCalledWith(operation.draft.clientOperationId);
+
+    lookupPersonalTransactionOperation.mockResolvedValueOnce("voided-original");
+    await act(async () => {
+      await expect(finance.discardTransaction(operation.draft.clientOperationId)).resolves.toBe("confirmed");
+    });
+    expect(finance.pendingCount).toBe(0);
+    expect(sendPersonalTransaction).not.toHaveBeenCalled();
   });
 
   it("increments syncRevision only after the authoritative refresh finishes", async () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
     let completeSend!: (value: string) => void;
     let completeRefresh!: (ledger: typeof initialLedger) => void;
-    recordPersonalTransaction.mockImplementation(() => new Promise<string>((resolve) => { completeSend = resolve; }));
+    sendPersonalTransaction.mockImplementation(() => new Promise<string>((resolve) => { completeSend = resolve; }));
     loadPersonalLedger.mockImplementation(() => new Promise((resolve) => { completeRefresh = resolve; }));
-    listPendingTransactions.mockResolvedValueOnce([{
+    seedOutbox([{
       id: "pending-revision", userId: "user-revision", draft: { operationType: "expense", sourceAccountId: "account-1", destinationAccountId: null, amount: 1, occurredOn: "2026-09-09", clientOperationId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc" }, createdAt: "2026-09-09T00:00:00.000Z", attempts: 0, status: "pending", lastError: null,
     }]);
 
@@ -377,7 +467,7 @@ describe("PersonalFinanceProvider", () => {
 
     Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
     window.dispatchEvent(new Event("online"));
-    await waitFor(() => expect(recordPersonalTransaction).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(sendPersonalTransaction).toHaveBeenCalledTimes(1));
     completeSend("transaction-1");
     await waitFor(() => expect(loadPersonalLedger).toHaveBeenCalledTimes(1));
     expect(screen.getByText("revisión de sync: 0")).toBeInTheDocument();
@@ -389,7 +479,7 @@ describe("PersonalFinanceProvider", () => {
   it("does not increment syncRevision when the authoritative refresh fails", async () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
     loadPersonalLedger.mockRejectedValueOnce(new Error("ledger unavailable"));
-    listPendingTransactions.mockResolvedValueOnce([{
+    seedOutbox([{
       id: "pending-revision-failure", userId: "user-revision-failure", draft: { operationType: "expense", sourceAccountId: "account-1", destinationAccountId: null, amount: 1, occurredOn: "2026-09-09", clientOperationId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" }, createdAt: "2026-09-09T00:00:00.000Z", attempts: 0, status: "pending", lastError: null,
     }]);
 
@@ -402,7 +492,7 @@ describe("PersonalFinanceProvider", () => {
 
     Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
     window.dispatchEvent(new Event("online"));
-    await waitFor(() => expect(recordPersonalTransaction).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(sendPersonalTransaction).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByText("Caja / pendientes: 0")).toBeInTheDocument());
     await waitFor(() => expect(loadPersonalLedger).toHaveBeenCalledTimes(1));
 
@@ -414,7 +504,7 @@ describe("PersonalFinanceProvider", () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
     let completeRefresh!: (ledger: typeof initialLedger) => void;
     loadPersonalLedger.mockImplementation(() => new Promise((resolve) => { completeRefresh = resolve; }));
-    listPendingTransactions.mockResolvedValueOnce([{
+    seedOutbox([{
       id: "pending-revision-stale", userId: "user-revision-stale", draft: { operationType: "expense", sourceAccountId: "account-1", destinationAccountId: null, amount: 1, occurredOn: "2026-09-09", clientOperationId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" }, createdAt: "2026-09-09T00:00:00.000Z", attempts: 0, status: "pending", lastError: null,
     }]);
 
@@ -427,7 +517,7 @@ describe("PersonalFinanceProvider", () => {
 
     Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
     window.dispatchEvent(new Event("online"));
-    await waitFor(() => expect(recordPersonalTransaction).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(sendPersonalTransaction).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(loadPersonalLedger).toHaveBeenCalledTimes(1));
 
     const newerLedger = { ...initialLedger, accounts: [{ ...initialLedger.accounts[0]!, name: "Servidor vigente" }] };

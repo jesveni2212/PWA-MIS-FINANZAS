@@ -10,6 +10,7 @@ type PurchaseItemEditorProps = {
   items: PurchaseItemDraft[];
   onChange: (items: PurchaseItemDraft[]) => void;
   amount: string;
+  idPrefix?: string;
   /** Currency of the movement; decides decimals and how totals are shown. Defaults to PYG. */
   currency?: "PYG" | "USD";
   /** Supermarket mode: products are added one by one, starting at quantity 1. */
@@ -36,7 +37,7 @@ function purchaseTotal(items: PurchaseItemDraft[], decimals: number): bigint | n
   return total;
 }
 
-export function PurchaseItemEditor({ items, onChange, amount, currency = "PYG", productMode = false }: PurchaseItemEditorProps) {
+export function PurchaseItemEditor({ items, onChange, amount, currency = "PYG", idPrefix = "purchase", productMode = false }: PurchaseItemEditorProps) {
   const decimals = decimalsByCurrency[currency];
   const total = useMemo(() => purchaseTotal(items, decimals), [decimals, items]);
   const amountMinorUnits = roundToMinorUnits(amount, decimals);
@@ -59,21 +60,21 @@ export function PurchaseItemEditor({ items, onChange, amount, currency = "PYG", 
           return (
             <fieldset className="grid gap-3 rounded-2xl border border-border bg-surface p-4" key={itemNumber}>
               <legend className="font-semibold">{productMode ? "Producto" : "Ítem"} {itemNumber}</legend>
-              <label className="grid gap-2 text-sm font-semibold" htmlFor={`purchase-item-description-${itemNumber}`}>
+              <label className="grid gap-2 text-sm font-semibold" htmlFor={`${idPrefix}-item-description-${itemNumber}`}>
                 Descripción del ítem {itemNumber}
                 <input
                   className="rounded-xl border border-border bg-background px-4 py-3"
-                  id={`purchase-item-description-${itemNumber}`}
+                  id={`${idPrefix}-item-description-${itemNumber}`}
                   onChange={(event) => updateItem(index, "description", event)}
                   value={item.description}
                 />
               </label>
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="grid gap-2 text-sm font-semibold" htmlFor={`purchase-item-quantity-${itemNumber}`}>
+                <label className="grid gap-2 text-sm font-semibold" htmlFor={`${idPrefix}-item-quantity-${itemNumber}`}>
                   Cantidad del ítem {itemNumber}
                   <input
                     className="rounded-xl border border-border bg-background px-4 py-3"
-                    id={`purchase-item-quantity-${itemNumber}`}
+                    id={`${idPrefix}-item-quantity-${itemNumber}`}
                     inputMode="decimal"
                     max="999999999.999"
                     min="0.001"
@@ -83,11 +84,11 @@ export function PurchaseItemEditor({ items, onChange, amount, currency = "PYG", 
                     value={item.quantity}
                   />
                 </label>
-                <label className="grid gap-2 text-sm font-semibold" htmlFor={`purchase-item-unit-price-${itemNumber}`}>
+                <label className="grid gap-2 text-sm font-semibold" htmlFor={`${idPrefix}-item-unit-price-${itemNumber}`}>
                   Precio unitario del ítem {itemNumber}
                   <MoneyInput
                     className="rounded-xl border border-border bg-background px-4 py-3"
-                    id={`purchase-item-unit-price-${itemNumber}`}
+                    id={`${idPrefix}-item-unit-price-${itemNumber}`}
                     decimals={decimals}
                     min="0"
                     onChange={(value) => updateItems(items.map((currentItem, itemIndex) => (

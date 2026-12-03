@@ -75,27 +75,27 @@ describe("AccountForm", () => {
     expect(await screen.findByText(/Ya existe una cuenta con esos datos/)).toBeInTheDocument();
   });
 
-  it("creates a card with number, cycle days and a card-specific message", async () => {
+  it("creates a card with number, full cycle dates and a card-specific message", async () => {
     const { insert } = mockClient({ error: null });
     render(<AccountForm />);
     fireEvent.click(screen.getByRole("radio", { name: "Tarjeta de crédito" }));
     fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Visa" } });
     fireEvent.change(screen.getByLabelText(/Últimos 4 dígitos/), { target: { value: "4321" } });
-    fireEvent.change(screen.getByLabelText(/Día de cierre/), { target: { value: "20" } });
-    fireEvent.change(screen.getByLabelText(/Día de vencimiento/), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText(/Fecha de cierre/), { target: { value: "20/12/2026" } });
+    fireEvent.change(screen.getByLabelText(/Fecha de vencimiento/), { target: { value: "05/01/2027" } });
     fireEvent.submit(screen.getByRole("button", { name: "Crear tarjeta" }).closest("form")!);
     expect(await screen.findByText("Tarjeta creada.")).toBeInTheDocument();
-    expect(insert).toHaveBeenCalledWith(expect.objectContaining({ account_type: "credit_card", account_number: "4321", statement_closing_day: 20, payment_due_day: 5 }));
+    expect(insert).toHaveBeenCalledWith(expect.objectContaining({ account_type: "credit_card", account_number: "4321", statement_closing_date: "2026-12-20", payment_due_date: "2027-01-05" }));
   });
 
-  it("requires closing and due day together", async () => {
+  it("requires closing and due dates together", async () => {
     mockClient({ error: null });
     render(<AccountForm />);
     fireEvent.click(screen.getByRole("radio", { name: "Tarjeta de crédito" }));
     fireEvent.change(screen.getByLabelText("Nombre"), { target: { value: "Visa" } });
-    fireEvent.change(screen.getByLabelText(/Día de cierre/), { target: { value: "20" } });
+    fireEvent.change(screen.getByLabelText(/Fecha de cierre/), { target: { value: "20/12/2026" } });
     fireEvent.submit(screen.getByRole("button", { name: "Crear tarjeta" }).closest("form")!);
-    expect(await screen.findByText(/día de cierre y el de vencimiento/)).toBeInTheDocument();
+    expect(await screen.findByText(/fecha de cierre y la de vencimiento/)).toBeInTheDocument();
   });
 
   it("keeps the opening balance when the edit field is cleared", async () => {

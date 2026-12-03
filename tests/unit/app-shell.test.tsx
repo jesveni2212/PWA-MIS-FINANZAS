@@ -93,6 +93,26 @@ describe("AppShell", () => {
     expect(screen.getAllByText("Sin conexión")).not.toHaveLength(0);
   });
 
+  it("reports a cache instead of claiming the ledger is updated and allows a manual refresh", async () => {
+    const rpc = vi.fn().mockResolvedValueOnce({ data: null, error: { code: "Unavailable" } })
+      .mockResolvedValueOnce({ data: { accounts: [], transactions: [] }, error: null });
+    mockedCreateClient.mockReturnValue({ rpc } as never);
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+
+    render(
+      <PersonalFinanceProvider initialLedger={{ accounts: [], transactions: [] }} initialLedgerUpdatedAt="2026-12-03T00:00:00.000Z" userId="shell-cache">
+        <AppShell displayName={null}><p>Contenido</p></AppShell>
+      </PersonalFinanceProvider>,
+    );
+
+    const header = within(screen.getByRole("banner"));
+    await header.findByText("Datos guardados");
+    expect(header.queryByText("Actualizado ahora")).not.toBeInTheDocument();
+    fireEvent.click(header.getByRole("button", { name: "Sincronizar" }));
+    await header.findByText(/0 enviados.*0 pendientes.*0 a revisar.*Datos actualizados/);
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
   it("exposes the ledger navigation and its content", () => {
     render(
       <AppShell displayName={null}>

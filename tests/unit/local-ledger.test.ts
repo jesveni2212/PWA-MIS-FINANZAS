@@ -36,6 +36,19 @@ describe("applyPendingTransaction", () => {
     expect(ledger).toEqual({ ...ledger, accounts: ledger.accounts, transactions: [] });
   });
 
+  it("keeps USD cents exact and does not overlay a confirmed movement", () => {
+    const usd = { ...ledger.accounts[0], currency: "USD", currentBalance: 0.1 };
+    const base = { accounts: [usd], transactions: [] };
+    const income = { ...draft("income", null, usd.id), amount: 0.2 };
+    const projected = applyPendingTransaction(base, income, "pending-1");
+    expect(projected.accounts[0].currentBalance).toBe(0.3);
+    const confirmed = {
+      ...projected,
+      transactions: [{ ...projected.transactions[0], id: "saved-1", syncStatus: undefined }],
+    };
+    expect(applyPendingTransaction(confirmed, income, "pending-1")).toBe(confirmed);
+  });
+
   it("uses the stable pending client ID, normalizes purchase items, and prevents duplicates", () => {
     const next = applyPendingTransaction(ledger, {
       ...draft("expense", "cash-1", null),

@@ -1,7 +1,8 @@
 "use client";
 
+import { DateInput } from "@/components/ui/date-input";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
 import { usePersonalBenefits } from "@/components/benefits/personal-benefits-provider";
 import { usePersonalFinance } from "@/components/finance/personal-finance-provider";
@@ -39,6 +40,7 @@ function roundPurchaseCap(value: string, decimals: number): string {
 }
 
 export function BenefitForm({ initialValue, template, periodStart, onSaved, onCancel }: BenefitFormProps) {
+  const id = useId();
   const finance = usePersonalFinance();
   const { createBenefit, updateBenefit } = usePersonalBenefits();
   const cards = finance.ledger.accounts.filter((account) => account.accountType === "credit_card");
@@ -133,8 +135,8 @@ export function BenefitForm({ initialValue, template, periodStart, onSaved, onCa
       <div className="grid gap-4 sm:grid-cols-2">
         <label className={labelClass}>Recurrencia<select aria-describedby="benefit-recurrence-help" className={inputClass} onChange={(event) => setRecurrence(event.target.value as BenefitRecurrence)} value={recurrence}><option value="monthly">Mensual</option><option disabled value="weekly">Semanal (no disponible para guardar)</option></select></label>
         <label className={labelClass}>Estado<select className={inputClass} onChange={(event) => setStatus(event.target.value as BenefitStatus)} value={status}><option value="draft">Borrador</option><option value="active">Activo</option><option value="expired">Vencido</option><option value="disabled">Desactivado</option></select></label>
-        <label className={labelClass}>Desde<input className={inputClass} onChange={(event) => setValidFrom(event.target.value)} required type="date" value={validFrom} /></label>
-        <label className={labelClass}>Hasta<input className={inputClass} min={validFrom} onChange={(event) => setValidUntil(event.target.value)} required type="date" value={validUntil} /></label>
+        <div className={labelClass}><label htmlFor={`${id}-from`}>Desde</label><DateInput className={inputClass} id={`${id}-from`} onChange={setValidFrom} required value={validFrom} /></div>
+        <div className={labelClass}><label htmlFor={`${id}-until`}>Hasta</label><DateInput className={inputClass} id={`${id}-until`} min={validFrom} onChange={setValidUntil} required value={validUntil} /></div>
         <label className={labelClass}>Porcentaje de reintegro<input className={inputClass} max="100" min="0.01" onChange={(event) => setRatePercent(event.target.value)} required step="0.01" type="number" value={ratePercent} /></label>
         <label className={labelClass}>Tope de compras<MoneyInput className={inputClass} decimals={currency === "USD" ? 2 : 0} onChange={setPurchaseCap} required value={purchaseCap} /></label>
         <label className={labelClass}>Moneda<select className={inputClass} onChange={(event) => selectCurrency(event.target.value)} value={currency}><option value="PYG">Guaraníes (PYG)</option><option value="USD">Dólares (USD)</option></select></label>

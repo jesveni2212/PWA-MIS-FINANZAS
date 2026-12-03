@@ -1,48 +1,55 @@
 import { describe, expect, it } from "vitest";
-import { accountLabel, calculateCardCycle, calculateCardStatementAmount, daysUntil, nextCardPaymentDate } from "@/lib/finance/card-cycle";
+import { accountLabel, calculateCardCycle, daysUntil, nextCardPaymentDate } from "@/lib/finance/card-cycle";
 import type { PersonalAccount } from "@/lib/finance/types";
 
-const card: PersonalAccount = { id: "c1", spaceId: "s", accountType: "credit_card", institution: "GNB", name: "Visa", currency: "PYG", currentBalance: 1_000_000, closingDay: 20, dueDay: 5 };
+const legacy: PersonalAccount = { id: "c1", spaceId: "s", accountType: "credit_card", institution: "GNB", name: "Visa", currency: "PYG", currentBalance: 1_000_000, closingDay: 20, dueDay: 5 };
+const dated: PersonalAccount = { ...legacy, statementClosingDate: "2026-12-17", paymentDueDate: "2027-01-05" };
 
 describe("calculateCardCycle", () => {
-  it("returns null without closing and due days", () => {
-    expect(calculateCardCycle({ ...card, closingDay: null }, "2026-11-07")).toBeNull();
+  it("finds both pairs for the example and estimates the prior statement", () => {
+    const cycle = calculateCardCycle(dated, "2026-12-02");
+    expect(cycle).toEqual({
+      statement: { closing: "2026-11-17", due: "2026-12-05", estimated: true },
+      next: { closing: "2026-12-17", due: "2027-01-05" },
+      dueDay: 5,
+    });
+    if (!cycle) throw new Error("Expected a cycle");
+    expect(nextCardPaymentDate(cycle, "2026-12-02")).toBe("2026-12-05");
+    expect(nextCardPaymentDate(cycle, "2026-12-05")).toBe("2026-12-05");
+    expect(nextCardPaymentDate(cycle, "2026-12-06")).toBe("2027-01-05");
   });
 
-  it("puts the due date in the month after closing when due day is earlier", () => {
-    const cycle = calculateCardCycle(card, "2026-11-07");
-    expect(cycle).toMatchObject({ lastClosing: "2026-10-20", nextClosing: "2026-11-20", dueDate: "2026-11-05" });
+  it("recognizes the anchor on closing day and keeps offsets longer than one month", () => {
+    expect(calculateCardCycle({ ...dated, paymentDueDate: "2027-02-05" }, "2026-12-17")).toEqual({
+      statement: { closing: "2026-12-17", due: "2027-02-05", estimated: false },
+      next: { closing: "2027-01-17", due: "2027-03-05" },
+      dueDay: 5,
+    });
   });
 
-  it("keeps the due date in the same month when due day is later than closing", () => {
-    const cycle = calculateCardCycle({ ...card, closingDay: 5, dueDay: 20 }, "2026-11-07");
-    expect(cycle).toMatchObject({ lastClosing: "2026-11-05", dueDate: "2026-11-20" });
+  it("projects from the anchors through leap February and restores the original days in March", () => {
+    const monthEnd = { ...dated, statementClosingDate: "2028-01-30", paymentDueDate: "2028-01-31" };
+    expect(calculateCardCycle(monthEnd, "2028-03-01")).toEqual({
+      statement: { closing: "2028-02-29", due: "2028-02-29", estimated: false },
+      next: { closing: "2028-03-30", due: "2028-03-31" },
+      dueDay: 31,
+    });
   });
 
-  it("clamps closing days to short months", () => {
-    expect(calculateCardCycle({ ...card, closingDay: 31, dueDay: 10 }, "2026-03-01")?.lastClosing).toBe("2026-02-28");
+  it("uses legacy days in the same or following month", () => {
+    expect(calculateCardCycle(legacy, "2026-11-07")?.statement).toEqual({
+      closing: "2026-10-20", due: "2026-11-05", estimated: true,
+    });
+    expect(calculateCardCycle({ ...legacy, closingDay: 5, dueDay: 20 }, "2026-11-07")?.statement).toEqual({
+      closing: "2026-11-05", due: "2026-11-20", estimated: true,
+    });
+    expect(calculateCardCycle({ ...legacy, closingDay: 31 }, "2026-03-01")?.statement.closing).toBe("2026-02-28");
   });
-});
 
-describe("calculateCardStatementAmount", () => {
-  it("subtracts exact decimals without losing minor units even for large balances", () => {
-    expect(calculateCardStatementAmount("0.50", ["0.10", "0.20"])).toBe("0.20");
-    expect(calculateCardStatementAmount("900719925474099.35", ["0.01"])).toBe("900719925474099.34");
-  });
-
-  it("floors the remaining statement at zero and rejects invalid amounts", () => {
-    expect(calculateCardStatementAmount("10.00", ["20.00"])).toBe("0.00");
-    expect(calculateCardStatementAmount("10.00", ["NaN"])).toBeNull();
-    expect(calculateCardStatementAmount("NaN", [])).toBeNull();
-  });
-});
-
-describe("nextCardPaymentDate", () => {
-  it("includes today's due day and clamps short months", () => {
-    expect(nextCardPaymentDate("2026-11-05", 5)).toBe("2026-11-05");
-    expect(nextCardPaymentDate("2026-11-07", 5)).toBe("2026-12-05");
-    expect(nextCardPaymentDate("2026-02-28", 31)).toBe("2026-02-28");
-    expect(nextCardPaymentDate("2026-12-31", 5)).toBe("2027-01-05");
+  it("requires a configured card and a valid date", () => {
+    expect(calculateCardCycle({ ...legacy, closingDay: null }, "2026-11-07")).toBeNull();
+    expect(calculateCardCycle(dated, "2026-02-29")).toBeNull();
+    expect(calculateCardCycle({ ...dated, accountType: "bank" }, "2026-11-07")).toBeNull();
   });
 });
 

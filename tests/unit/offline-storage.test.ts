@@ -60,8 +60,14 @@ function adapter(): OfflineStorageAdapter & { version: number } {
     writeBenefits: async (record) => { benefits.set(benefitKey(record.userId, record.periodStart), record); },
     addOutbox: async (record) => { outbox.set(record.id, record); },
     listOutbox: async (userId) => [...outbox.values()].filter((record) => record.userId === userId),
-    removeOutbox: async (_userId, pendingId) => { outbox.delete(pendingId); },
-    updateOutbox: async (_userId, pendingId, patch) => { const record = outbox.get(pendingId); if (record) outbox.set(pendingId, { ...record, ...patch }); },
+    changeOutbox: async (userId, pendingId, change) => {
+      const record = outbox.get(pendingId);
+      if (record?.userId !== userId) return null;
+      const next = change(record);
+      if (next) outbox.set(pendingId, next);
+      else outbox.delete(pendingId);
+      return record;
+    },
     clearUser: async (userId) => {
       ledgers.delete(userId);
       for (const [key, record] of benefits) if (record.userId === userId) benefits.delete(key);
@@ -90,6 +96,17 @@ describe("offline storage", () => {
     await clearUserData("user-a");
     expect(await readLedgerCache("user-a")).toBeNull();
     expect(await listPendingTransactions("user-a")).toEqual([]);
+  });
+
+  it("keeps full card dates in the cached ledger and can read older day-only cards", async () => {
+    const card = { id: "card", spaceId: "space", accountType: "credit_card" as const, name: "Visa",
+      institution: "Ueno", currency: "USD", currentBalance: 0, closingDay: 17, dueDay: 5 };
+    const dated = { ...card, statementClosingDate: "2026-12-17", paymentDueDate: "2027-01-05" };
+    const updatedAt = "2026-12-02T12:00:00.000Z";
+    await writeLedgerCache("user-a", { accounts: [card], transactions: [] }, updatedAt);
+    expect((await readLedgerCache("user-a"))?.ledger.accounts).toEqual([card]);
+    await writeLedgerCache("user-a", { accounts: [dated], transactions: [] }, updatedAt);
+    expect((await readLedgerCache("user-a"))?.ledger.accounts).toEqual([dated]);
   });
 
   it("fails writes with a typed result when IndexedDB is unavailable", async () => {

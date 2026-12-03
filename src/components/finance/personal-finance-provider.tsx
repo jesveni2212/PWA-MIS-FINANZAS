@@ -3,17 +3,26 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { applyPendingTransaction } from "@/lib/finance/local-ledger";
-import { loadPersonalLedger, normalizePurchaseItems, recordPersonalTransaction, validateOperationAccounts } from "@/lib/finance/personal-ledger";
+import {
+  editPersonalTransaction,
+  loadPersonalLedger,
+  lookupPersonalTransactionOperation,
+  normalizePurchaseItems,
+  recordPersonalTransaction,
+  sendPersonalTransaction,
+  validateOperationAccounts,
+  voidPersonalTransaction,
+} from "@/lib/finance/personal-ledger";
 import {
   OfflineStorageUnavailableError,
+  changePendingTransaction,
   enqueueTransaction,
   listPendingTransactions,
   readLedgerCache,
   removePendingTransaction,
-  updatePendingTransaction,
   writeLedgerCache,
 } from "@/lib/offline/storage";
-import { isRetryableSyncError, syncPendingTransactions, type PendingTransaction } from "@/lib/offline/sync";
+import { canDiscardPending, isDefinitiveRejection, syncPendingTransactions, type PendingTransaction, type SyncResult } from "@/lib/offline/sync";
 import type { PersonalAccount, PersonalLedger, PersonalTransactionDraft } from "@/lib/finance/types";
 
 export type PersonalFinanceContextValue = {
@@ -22,9 +31,16 @@ export type PersonalFinanceContextValue = {
   lastUpdatedAt: string | null;
   syncRevision: number;
   pendingCount: number;
+  reviewCount: number;
+  isOnline: boolean;
   isSyncing: boolean;
   storageWarning: boolean;
   refresh: () => Promise<void>;
+  synchronize: (report?: boolean) => Promise<SyncResult>;
+  syncReport: SyncResult | null;
+  editTransaction: (id: string, requestId: string, draft: PersonalTransactionDraft) => Promise<void>;
+  voidTransaction: (id: string) => Promise<void>;
+  discardTransaction: (clientOperationId: string) => Promise<"discarded" | "confirmed">;
   recordTransaction: (draft: PersonalTransactionDraft, accounts: PersonalAccount[]) => Promise<void>;
 };
 
@@ -49,18 +65,27 @@ function createClientOperationId(): string {
   return globalThis.crypto.randomUUID();
 }
 
-function localPending(userId: string, draft: PersonalTransactionDraft & { clientOperationId: string }): PendingTransaction {
-  return { id: `memory:${draft.clientOperationId}`, userId, draft, createdAt: new Date().toISOString(), attempts: 0, status: "pending", lastError: null };
+function localPending(userId: string, draft: PendingTransaction["draft"], delivery: "unsent" | "uncertain"): PendingTransaction {
+  return { id: `memory:${draft.clientOperationId}`, userId, draft, createdAt: new Date().toISOString(), attempts: 0, status: "pending", lastError: null, delivery };
+}
+
+function isMemoryPending(record: PendingTransaction): boolean {
+  return record.id.startsWith("memory:");
+}
+
+function pendingCounts(records: PendingTransaction[]): Pick<SyncResult, "pendingCount" | "reviewCount"> {
+  const reviewCount = records.filter((record) => record.status === "review").length;
+  return { pendingCount: records.length - reviewCount, reviewCount };
 }
 
 function mergePendingTransactions(baseLedger: PersonalLedger, pending: PendingTransaction[]): PersonalLedger {
   return pending.reduce((nextLedger, operation) => {
     const next = applyPendingTransaction(nextLedger, operation.draft, operation.id);
-    if (operation.status === "pending") return next;
+    if (next === nextLedger) return next;
     return {
       ...next,
       transactions: next.transactions.map((transaction) => transaction.clientOperationId === operation.draft.clientOperationId
-        ? { ...transaction, syncStatus: operation.status }
+        ? { ...transaction, syncStatus: operation.status, canDiscardLocally: canDiscardPending(operation) }
         : transaction),
     };
   }, baseLedger);
@@ -83,14 +108,18 @@ function PersonalFinanceProviderForUser({ userId, initialLedger, initialLedgerUp
   const pendingRef = useRef<PendingTransaction[]>([]);
   const serverSnapshotUpdatedAtRef = useRef(initialLedgerUpdatedAt);
   const snapshotGenerationRef = useRef(0);
-  const syncPromiseRef = useRef<Promise<void> | null>(null);
+  const syncPromiseRef = useRef<Promise<SyncResult> | null>(null);
+  const outboxBenefitsNeedRefresh = useRef(false);
   const [ledger, setLedger] = useState(() => initialSnapshot.ledger);
   const [freshness, setFreshness] = useState<PersonalFinanceContextValue["freshness"]>(() => initialSnapshot === memorySnapshot ? "cached" : initialLedgerUpdatedAt === null ? "offline" : "server");
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(initialSnapshot.updatedAt);
   const [syncRevision, setSyncRevision] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [syncReport, setSyncReport] = useState<SyncResult | null>(null);
+  const reportSyncRef = useRef(false);
   const [storageWarning, setStorageWarning] = useState(false);
-  const [pendingCount, setPendingCount] = useState(0);
+  const [{ pendingCount, reviewCount }, setPendingCounts] = useState(() => pendingCounts([]));
+  const [isOnline, setIsOnline] = useState(false);
   const cacheWriteQueueRef = useRef(Promise.resolve());
 
   const showStorageWarning = useCallback((error: unknown) => {
@@ -103,7 +132,7 @@ function PersonalFinanceProviderForUser({ userId, initialLedger, initialLedgerUp
 
   const setPending = useCallback((nextPending: PendingTransaction[]) => {
     pendingRef.current = nextPending;
-    setPendingCount(nextPending.length);
+    setPendingCounts(pendingCounts(nextPending));
     renderPending(baseLedgerRef.current, nextPending);
   }, [renderPending]);
 
@@ -122,7 +151,6 @@ function PersonalFinanceProviderForUser({ userId, initialLedger, initialLedgerUp
 
   const refreshLedger = useCallback(async (): Promise<boolean> => {
     const refreshGeneration = snapshotGenerationRef.current;
-    setIsSyncing(true);
     try {
       const nextLedger = await loadPersonalLedger();
       if (snapshotGenerationRef.current !== refreshGeneration) return false;
@@ -132,12 +160,13 @@ function PersonalFinanceProviderForUser({ userId, initialLedger, initialLedgerUp
       baseLedgerRef.current = nextLedger;
       latestLedgerByUser?.set(userId, { ledger: nextLedger, updatedAt });
       renderPending(nextLedger);
-      setFreshness("server");
+      setFreshness(online() ? "server" : "offline");
       setLastUpdatedAt(updatedAt);
       await persistCache(nextLedger, updatedAt, acceptedGeneration);
       return snapshotGenerationRef.current === acceptedGeneration;
-    } finally {
-      setIsSyncing(false);
+    } catch (error) {
+      if (snapshotGenerationRef.current === refreshGeneration) setFreshness(online() ? "cached" : "offline");
+      throw error;
     }
   }, [persistCache, renderPending, userId]);
 
@@ -145,73 +174,143 @@ function PersonalFinanceProviderForUser({ userId, initialLedger, initialLedgerUp
     await refreshLedger();
   }, [refreshLedger]);
 
-  const synchronize = useCallback((): Promise<void> => {
-    if (syncPromiseRef.current) return syncPromiseRef.current;
+  const readOutbox = useCallback(async () => {
+    const before = new Set(pendingRef.current.map((record) => record.id));
+    const stored = await listPendingTransactions(userId, true);
+    const current = new Set(pendingRef.current.map((record) => record.id));
+    // Opening IndexedDB can overlap with a local enqueue or discard.
+    const retained = stored.filter((record) => !before.has(record.id) || current.has(record.id));
+    const seen = new Set(retained.map((record) => record.id));
+    const added = pendingRef.current.filter((record) => !seen.has(record.id) && (isMemoryPending(record) || !before.has(record.id)));
+    const records = [...retained, ...added]
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+    setPending(records);
+    return records;
+  }, [setPending, userId]);
 
-    const sync = (async () => {
+  const changeOutbox = useCallback(async (
+    operation: PendingTransaction,
+    change: (current: PendingTransaction) => PendingTransaction | null,
+  ) => {
+    if (!isMemoryPending(operation)) return changePendingTransaction(userId, operation.id, change);
+    const current = pendingRef.current.find((record) => record.id === operation.id);
+    if (!current) return null;
+    const next = change(current);
+    setPending(pendingRef.current.flatMap((record) => record.id === operation.id ? next ? [next] : [] : [record]));
+    return current;
+  }, [setPending, userId]);
+
+  const removeOutbox = useCallback(async (operation: PendingTransaction) => {
+    if (!isMemoryPending(operation)) await removePendingTransaction(userId, operation.id);
+    setPending(pendingRef.current.filter((record) => record.id !== operation.id));
+  }, [setPending, userId]);
+
+  const synchronize = useCallback((report = false): Promise<SyncResult> => {
+    if (report) {
+      reportSyncRef.current = true;
+      setSyncReport(null);
+    }
+    if (syncPromiseRef.current) return syncPromiseRef.current;
+    const sync = (async (): Promise<SyncResult> => {
       setIsSyncing(true);
+      let syncedCount = 0;
+      let updated = false;
       try {
-        const result = await syncPendingTransactions(userId, {
-          list: async () => pendingRef.current,
-          send: (draft) => recordPersonalTransaction(draft, baseLedgerRef.current.accounts),
-          remove: async (operationUserId, pendingId) => {
-            try {
-              await removePendingTransaction(operationUserId, pendingId);
-            } catch (error) {
-              showStorageWarning(error);
-            }
-            setPending(pendingRef.current.filter((operation) => operation.id !== pendingId));
-          },
-          update: async (operationUserId, pendingId, patch) => {
-            try {
-              await updatePendingTransaction(operationUserId, pendingId, patch);
-            } catch (error) {
-              showStorageWarning(error);
-            }
-            setPending(pendingRef.current.map((operation) => operation.id === pendingId ? { ...operation, ...patch } : operation));
-          },
+        const records = await readOutbox().catch((error: unknown) => {
+          showStorageWarning(error);
+          return pendingRef.current.filter(isMemoryPending);
         });
-        if (result.syncedCount > 0) {
-          try {
-            if (await refreshLedger()) setSyncRevision((revision) => revision + 1);
-          } catch {
-            setFreshness("offline");
-          }
+        if (!online()) {
+          setFreshness("offline");
+          return { ...pendingCounts(pendingRef.current), syncedCount, updated };
         }
+        try {
+          await syncPendingTransactions(records, {
+            claim: async (record) => {
+              const previous = await changeOutbox(record, (current) => current.status === "pending"
+                ? { ...current, attempts: current.attempts + 1, delivery: "uncertain" }
+                : current);
+              return previous?.status === "pending" ? previous : null;
+            },
+            send: sendPersonalTransaction,
+            confirm: async (record) => {
+              syncedCount += 1;
+              outboxBenefitsNeedRefresh.current = true;
+              await removeOutbox(record);
+            },
+            update: async (record, failure) => {
+              await changeOutbox(record, (current) => current.attempts === record.attempts + 1
+                ? { ...current, ...failure }
+                : current);
+            },
+          });
+        } catch (error) {
+          showStorageWarning(error);
+        }
+        try {
+          updated = await refreshLedger();
+        } catch {
+          // refreshLedger keeps the existing snapshot marked as cached or offline.
+        }
+        try {
+          const outbox = await readOutbox();
+          // Confirmed rows can still be present after an interrupted cleanup.
+          const confirmed = new Set(baseLedgerRef.current.transactions.map((movement) => movement.clientOperationId));
+          for (const record of outbox) {
+            if (confirmed.has(record.draft.clientOperationId)) await removeOutbox(record);
+          }
+        } catch (error) {
+          showStorageWarning(error);
+        }
+        if (updated && outboxBenefitsNeedRefresh.current) {
+          outboxBenefitsNeedRefresh.current = false;
+          setSyncRevision((revision) => revision + 1);
+        }
+        return { ...pendingCounts(pendingRef.current), syncedCount, updated };
       } finally {
         setIsSyncing(false);
       }
     })();
     syncPromiseRef.current = sync;
-    void sync.then(
-      () => { if (syncPromiseRef.current === sync) syncPromiseRef.current = null; },
-      () => { if (syncPromiseRef.current === sync) syncPromiseRef.current = null; },
-    );
+    const finish = () => {
+      reportSyncRef.current = false;
+      if (syncPromiseRef.current === sync) syncPromiseRef.current = null;
+    };
+    void sync.then((result) => {
+      if (reportSyncRef.current) setSyncReport(result);
+      finish();
+    }, finish);
     return sync;
-  }, [refreshLedger, setPending, showStorageWarning, userId]);
+  }, [changeOutbox, readOutbox, refreshLedger, removeOutbox, showStorageWarning]);
 
-  const queueTransaction = useCallback(async (draft: PersonalTransactionDraft & { clientOperationId: string }) => {
+  const queueTransaction = useCallback(async (draft: PendingTransaction["draft"], delivery: "unsent" | "uncertain") => {
     let operation: PendingTransaction;
     try {
-      operation = await enqueueTransaction(userId, draft);
+      operation = await enqueueTransaction(userId, draft, delivery);
     } catch (error) {
       showStorageWarning(error);
-      operation = localPending(userId, draft);
+      operation = localPending(userId, draft, delivery);
     }
-    setPending([...pendingRef.current, operation]);
+    setPending([...pendingRef.current.filter((record) => record.id !== operation.id), operation]);
   }, [setPending, showStorageWarning, userId]);
+
+  const refreshAfterMovement = useCallback(async () => {
+    // An earlier request may already have read the pre-mutation ledger.
+    if (syncPromiseRef.current) await syncPromiseRef.current;
+    return synchronize();
+  }, [synchronize]);
 
   const recordTransaction = useCallback(async (draft: PersonalTransactionDraft, accounts: PersonalAccount[]) => {
     const validationError = validateOperationAccounts(draft.operationType, draft.sourceAccountId, draft.destinationAccountId, accounts);
     if (validationError) throw new Error(validationError);
     if (!Number.isFinite(draft.amount) || draft.amount <= 0 || !draft.occurredOn) {
-      throw new Error("No pudimos guardar la operaciÃ³n. RevisÃ¡ los datos e intentÃ¡ de nuevo.");
+      throw new Error("No pudimos guardar la operación. Revisá los datos e intentá de nuevo.");
     }
     normalizePurchaseItems(draft.items ?? []);
     const draftWithOperationId = { ...draft, clientOperationId: draft.clientOperationId ?? createClientOperationId() };
 
     if (!online()) {
-      await queueTransaction(draftWithOperationId);
+      await queueTransaction(draftWithOperationId, "unsent");
       setFreshness("offline");
       return;
     }
@@ -219,19 +318,57 @@ function PersonalFinanceProviderForUser({ userId, initialLedger, initialLedgerUp
     try {
       await recordPersonalTransaction(draftWithOperationId, accounts);
     } catch (error) {
-      if (!isRetryableSyncError(error)) throw error;
-      await queueTransaction(draftWithOperationId);
-      setFreshness("offline");
+      if (isDefinitiveRejection(error)) throw error;
+      await queueTransaction(draftWithOperationId, "uncertain");
+      setFreshness(online() ? "cached" : "offline");
       return;
     }
 
-    await synchronize();
+    await refreshAfterMovement();
+  }, [queueTransaction, refreshAfterMovement]);
+
+  const editTransaction = useCallback(async (id: string, requestId: string, draft: PersonalTransactionDraft) => {
+    if (!online()) throw new Error("Conectate a internet para editar el movimiento.");
     try {
-      await refresh();
-    } catch {
-      setFreshness("offline");
+      await editPersonalTransaction(id, requestId, draft);
+    } catch (error) {
+      if (!isDefinitiveRejection(error)) setFreshness(online() ? "cached" : "offline");
+      throw error;
     }
-  }, [queueTransaction, refresh, synchronize]);
+    setSyncRevision((revision) => revision + 1);
+    await refreshAfterMovement();
+  }, [refreshAfterMovement]);
+
+  const voidTransaction = useCallback(async (id: string) => {
+    if (!online()) throw new Error("Conectate a internet para anular el movimiento.");
+    try {
+      await voidPersonalTransaction(id);
+    } catch (error) {
+      setFreshness(online() ? "cached" : "offline");
+      throw error;
+    }
+    setSyncRevision((revision) => revision + 1);
+    await refreshAfterMovement();
+  }, [refreshAfterMovement]);
+
+  const discardTransaction = useCallback(async (clientOperationId: string): Promise<"discarded" | "confirmed"> => {
+    const operation = pendingRef.current.find((record) => record.draft.clientOperationId === clientOperationId);
+    if (!operation) throw new Error("El movimiento local cambió. Sincronizá para actualizarlo.");
+
+    const previous = await changeOutbox(operation, (current) => canDiscardPending(current) ? null : current);
+    if (previous && canDiscardPending(previous)) {
+      setPending(pendingRef.current.filter((record) => record.id !== operation.id));
+      return "discarded";
+    }
+
+    if (!online() || !await lookupPersonalTransactionOperation(clientOperationId)) {
+      throw new Error("Todavía no pudimos confirmar el resultado. Sincronizá y volvé a comprobar.");
+    }
+    await removeOutbox(operation);
+    setSyncRevision((revision) => revision + 1);
+    await refreshAfterMovement();
+    return "confirmed";
+  }, [changeOutbox, refreshAfterMovement, removeOutbox, setPending]);
 
   useEffect(() => {
     if (initialLedgerUpdatedAt === null) return;
@@ -260,37 +397,34 @@ function PersonalFinanceProviderForUser({ userId, initialLedger, initialLedgerUp
   useEffect(() => {
     let active = true;
     const hydrate = async () => {
-      const [cache, storedPending] = await Promise.all([readLedgerCache(userId), listPendingTransactions(userId)]);
-      if (!active) return;
-      const mergedPending = [...pendingRef.current, ...storedPending.filter((stored) => !pendingRef.current.some((current) => current.id === stored.id))];
-      pendingRef.current = mergedPending;
-      setPendingCount(mergedPending.length);
+      const generation = snapshotGenerationRef.current;
+      const cache = await readLedgerCache(userId);
+      if (!active || generation !== snapshotGenerationRef.current) return;
+      setIsOnline(online());
       if (cache && newerThanServer(cache, initialLedgerUpdatedAt)) {
         baseLedgerRef.current = cache.ledger;
         latestLedgerByUser?.set(userId, { ledger: cache.ledger, updatedAt: cache.updatedAt });
         setFreshness("cached");
         setLastUpdatedAt(cache.updatedAt);
-        renderPending(cache.ledger, mergedPending);
+        renderPending(cache.ledger);
       } else {
-        renderPending(baseLedgerRef.current, mergedPending);
+        renderPending(baseLedgerRef.current);
         if (initialLedgerUpdatedAt !== null) {
           await persistCache(baseLedgerRef.current, initialLedgerUpdatedAt, snapshotGenerationRef.current);
         }
       }
     };
-    const onOnline = () => { void synchronize(); };
-    const onOffline = () => setFreshness("offline");
+    const onOnline = () => { setIsOnline(true); void synchronize(); };
+    const onOffline = () => { setIsOnline(false); setFreshness("offline"); };
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") void synchronize();
+      if (document.visibilityState === "visible") {
+        setIsOnline(online());
+        void synchronize();
+      }
     };
 
     void hydrate().finally(() => {
       if (!active) return;
-      if (online()) {
-        void refresh().catch(() => {
-          if (active) setFreshness("offline");
-        });
-      }
       void synchronize();
     });
     window.addEventListener("online", onOnline);
@@ -302,19 +436,27 @@ function PersonalFinanceProviderForUser({ userId, initialLedger, initialLedgerUp
       window.removeEventListener("offline", onOffline);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [initialLedgerUpdatedAt, persistCache, refresh, renderPending, showStorageWarning, synchronize, userId]);
+  }, [initialLedgerUpdatedAt, persistCache, renderPending, synchronize, userId]);
 
   const value = useMemo<PersonalFinanceContextValue>(() => ({
     ledger,
     freshness,
     lastUpdatedAt,
     pendingCount,
+    reviewCount,
+    isOnline,
     isSyncing,
     storageWarning,
     refresh,
+    synchronize,
+    syncReport,
     recordTransaction,
+    editTransaction,
+    voidTransaction,
+    discardTransaction,
     syncRevision,
-  }), [freshness, isSyncing, lastUpdatedAt, ledger, pendingCount, recordTransaction, refresh, storageWarning, syncRevision]);
+  }), [discardTransaction, editTransaction, freshness, isOnline, isSyncing, lastUpdatedAt, ledger, pendingCount,
+    recordTransaction, refresh, reviewCount, storageWarning, synchronize, syncReport, syncRevision, voidTransaction]);
 
   return <PersonalFinanceContext.Provider value={value}>
     {children}

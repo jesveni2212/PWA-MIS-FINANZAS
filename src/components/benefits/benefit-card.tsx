@@ -1,5 +1,6 @@
 "use client";
 
+import { formatCivilDate } from "@/lib/finance/local-date";
 import { MoneyValue } from "@/components/ui/money-value";
 import { benefitPaymentMethods, type PersonalBenefit } from "@/lib/benefits/types";
 
@@ -22,10 +23,9 @@ function ProgressSummary({ label, used, cap, currency, hidden }: { label: string
 export function BenefitCard({ benefit, hidden = false, busy = false, onEdit, onDuplicate, onDisable }: BenefitCardProps) {
   const monthly = benefit.recurrence === "monthly";
   const sourceUrl = benefit.sourceUrl && /^https?:\/\//i.test(benefit.sourceUrl) ? benefit.sourceUrl : null;
-  const dateLabel = (value: string) => new Intl.DateTimeFormat("es-PY", { timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`));
   return <article aria-label={`${benefit.merchantName} · ${benefit.accountLabel}`} className="grid min-w-0 gap-5 rounded-2xl border border-border bg-panel-raised p-5 shadow-lg shadow-black/10">
     <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="break-words text-xs text-muted">{benefit.accountLabel}</p><h3 className="mt-2 break-words font-serif text-2xl font-semibold">{benefit.merchantName}</h3><p className="mt-2 text-sm font-semibold text-signal">{benefit.rateBps / 100}% de reintegro · {monthly ? "Mensual" : "Semanal"}</p></div><span className="shrink-0 rounded-full bg-brand-soft px-2 py-1 text-xs font-semibold text-signal">{statusLabels[benefit.status]}</span></div>
-    <div className="grid gap-1 text-sm text-muted"><p><time dateTime={benefit.validFrom}>{dateLabel(benefit.validFrom)}</time> – <time dateTime={benefit.validUntil}>{dateLabel(benefit.validUntil)}</time></p><p>{benefit.weekdays.map((day) => weekdayLabels[day]).join(" · ")} · {channelLabels[benefit.channel]}</p>{benefit.paymentMethods?.length ? <p>Se usa con: {benefit.paymentMethods.map((method) => benefitPaymentMethods.find((item) => item.value === method)?.label).join(" · ")}</p> : null}</div>
+    <div className="grid gap-1 text-sm text-muted"><p><time dateTime={benefit.validFrom}>{formatCivilDate(benefit.validFrom)}</time> – <time dateTime={benefit.validUntil}>{formatCivilDate(benefit.validUntil)}</time></p><p>{benefit.weekdays.map((day) => weekdayLabels[day]).join(" · ")} · {channelLabels[benefit.channel]}</p>{benefit.paymentMethods?.length ? <p>Se usa con: {benefit.paymentMethods.map((method) => benefitPaymentMethods.find((item) => item.value === method)?.label).join(" · ")}</p> : null}</div>
     <div className="grid gap-3 sm:grid-cols-2"><ProgressSummary cap={benefit.purchaseCap} currency={benefit.currency} hidden={hidden} label="Compras" used={benefit.usedPurchase} /><ProgressSummary cap={benefit.rebateCap} currency={benefit.currency} hidden={hidden} label="Reintegros" used={benefit.usedRebate} /></div>
     {benefit.conditions ? <p className="whitespace-pre-wrap break-words text-sm leading-6 text-muted">{benefit.conditions}</p> : null}
     {sourceUrl ? <a className="w-fit break-all text-sm font-semibold text-signal underline" href={sourceUrl} rel="noopener noreferrer" target="_blank">Ver fuente de la promoción</a> : null}

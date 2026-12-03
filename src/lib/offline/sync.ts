@@ -8,86 +8,56 @@ export type PendingTransaction = {
   attempts: number;
   status: "pending" | "review";
   lastError: string | null;
+  // Older rows may already have been sent, even when attempts is zero.
+  delivery?: "unsent" | "uncertain" | "rejected";
 };
 
-export type SyncDependencies = {
-  list: (userId: string) => Promise<PendingTransaction[]>;
-  send: (draft: PersonalTransactionDraft & { clientOperationId: string }) => Promise<string>;
-  remove: (userId: string, pendingId: string) => Promise<void>;
-  update: (
-    userId: string,
-    pendingId: string,
-    patch: Pick<PendingTransaction, "attempts" | "status" | "lastError">,
-  ) => Promise<void>;
+export function canDiscardPending(record: PendingTransaction): boolean {
+  return record.delivery === "unsent" || record.delivery === "rejected";
+}
+
+export type SyncFailure = Pick<PendingTransaction, "status" | "lastError" | "delivery">;
+
+type SyncDependencies = {
+  claim: (record: PendingTransaction) => Promise<PendingTransaction | null>;
+  send: (draft: PendingTransaction["draft"]) => Promise<string>;
+  confirm: (record: PendingTransaction) => Promise<void>;
+  update: (record: PendingTransaction, failure: SyncFailure) => Promise<void>;
 };
 
 export type SyncResult = {
   syncedCount: number;
   pendingCount: number;
   reviewCount: number;
+  updated: boolean;
 };
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : "No pudimos sincronizar el movimiento.";
+export function isDefinitiveRejection(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "rejected" in error && error.rejected === true;
 }
 
-function errorStatus(error: unknown): number | null {
-  if (typeof error !== "object" || error === null || !("status" in error)) return null;
-  const status = (error as { status?: unknown }).status;
-  return typeof status === "number" ? status : null;
-}
-
-export function isRetryableSyncError(error: unknown): boolean {
-  const status = errorStatus(error);
-  return error instanceof TypeError
-    || (error instanceof Error && error.name === "AbortError")
-    || status === 408
-    || status === 429
-    || (status !== null && status >= 500 && status <= 599);
-}
-
-function browserIsOnline(): boolean {
-  return typeof navigator !== "undefined" && navigator.onLine !== false;
-}
-
-export async function syncPendingTransactions(userId: string, dependencies: SyncDependencies): Promise<SyncResult> {
-  const records = (await dependencies.list(userId))
-    .filter((record) => record.userId === userId)
-    .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
-  let syncedCount = 0;
-  let pendingCount = records.filter((record) => record.status === "pending").length;
-  let reviewCount = records.filter((record) => record.status === "review").length;
-
-  if (!browserIsOnline()) return { syncedCount, pendingCount, reviewCount };
-
+export async function syncPendingTransactions(records: PendingTransaction[], dependencies: SyncDependencies): Promise<void> {
   for (const record of records) {
+    if (typeof navigator === "undefined" || navigator.onLine === false) break;
     if (record.status === "review") continue;
 
+    // Persist uncertainty before issuing the request. A different tab can then
+    // discard an unsent row or observe a claimed row, never both.
+    const claimed = await dependencies.claim(record);
+    if (!claimed) continue;
     try {
-      await dependencies.send(record.draft);
-      await dependencies.remove(userId, record.id);
-      syncedCount += 1;
-      pendingCount -= 1;
+      await dependencies.send(claimed.draft);
     } catch (error) {
-      const lastError = errorMessage(error);
-      if (isRetryableSyncError(error)) {
-        await dependencies.update(userId, record.id, {
-          attempts: record.attempts + 1,
-          status: "pending",
-          lastError,
-        });
-        break;
-      } else {
-        await dependencies.update(userId, record.id, {
-          attempts: record.attempts,
-          status: "review",
-          lastError,
-        });
-        pendingCount -= 1;
-        reviewCount += 1;
-      }
+      const rejected = isDefinitiveRejection(error);
+      await dependencies.update(claimed, {
+        lastError: error instanceof Error ? error.message : "No pudimos sincronizar el movimiento.",
+        status: rejected ? "review" : "pending",
+        delivery: rejected && claimed.delivery === "unsent" ? "rejected" : "uncertain",
+      });
+      if (!rejected) break;
+      continue;
     }
-  }
 
-  return { syncedCount, pendingCount, reviewCount };
+    await dependencies.confirm(claimed);
+  }
 }

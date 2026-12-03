@@ -1,62 +1,65 @@
+import { isCivilDate } from "@/lib/finance/local-date";
 import type { PersonalAccount } from "@/lib/finance/types";
-import { minorUnitsToDecimal, roundToMinorUnits } from "@/lib/finance/personal-ledger-decimal";
+
+type CardCycleDates = {
+  closing: string;
+  due: string;
+};
 
 export type CardCycle = {
-  lastClosing: string;
-  nextClosing: string;
-  dueDate: string;
+  statement: CardCycleDates & { estimated: boolean };
+  next: CardCycleDates;
+  /** The original due day, even when a short month clips a projected date. */
+  dueDay: number;
 };
 
 const iso = (date: Date) => date.toISOString().slice(0, 10);
+const civilTime = (date: string) => new Date(`${date}T00:00:00.000Z`);
+const monthIndex = (date: Date) => date.getUTCFullYear() * 12 + date.getUTCMonth();
 
-function clampedDate(year: number, month: number, day: number): Date {
-  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(year, month, Math.min(day, lastDay)));
+function clampedDate(month: number, day: number): string {
+  const first = new Date(0);
+  first.setUTCFullYear(Math.floor(month / 12), month % 12, 1);
+  const last = new Date(first);
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  first.setUTCDate(Math.min(day, last.getUTCDate()));
+  return iso(first);
 }
 
-function closingOnOrBefore(today: Date, day: number): Date {
-  const thisMonth = clampedDate(today.getUTCFullYear(), today.getUTCMonth(), day);
-  return thisMonth <= today ? thisMonth : clampedDate(today.getUTCFullYear(), today.getUTCMonth() - 1, day);
+type CycleAccount = Pick<PersonalAccount, "accountType" | "closingDay" | "dueDay" | "statementClosingDate" | "paymentDueDate">;
+
+export function calculateCardCycle(account: CycleAccount, today: string): CardCycle | null {
+  if (account.accountType !== "credit_card" || !isCivilDate(today)) return null;
+  const { statementClosingDate, paymentDueDate } = account;
+  const anchor = isCivilDate(statementClosingDate) && isCivilDate(paymentDueDate) && paymentDueDate > statementClosingDate
+    ? { closing: civilTime(statementClosingDate), due: civilTime(paymentDueDate) }
+    : null;
+  const closingDay = anchor?.closing.getUTCDate() ?? account.closingDay;
+  const dueDay = anchor?.due.getUTCDate() ?? account.dueDay;
+  if (!closingDay || !dueDay) return null;
+
+  const dueMonthOffset = anchor ? monthIndex(anchor.due) - monthIndex(anchor.closing) : Number(dueDay <= closingDay);
+  const currentMonth = monthIndex(civilTime(today));
+  const statementMonth = currentMonth - Number(clampedDate(currentMonth, closingDay) > today);
+  const project = (month: number): CardCycleDates => ({
+    closing: clampedDate(month, closingDay),
+    due: clampedDate(month + dueMonthOffset, dueDay),
+  });
+  const statement = project(statementMonth);
+
+  return {
+    statement: { ...statement, estimated: !anchor || statement.closing < iso(anchor.closing) },
+    next: project(statementMonth + 1),
+    dueDay,
+  };
 }
 
-export function calculateCardCycle(account: PersonalAccount, todayIso: string): CardCycle | null {
-  const closingDay = account.closingDay;
-  const dueDay = account.dueDay;
-  if (account.accountType !== "credit_card" || !closingDay || !dueDay) return null;
-
-  const today = new Date(`${todayIso}T00:00:00.000Z`);
-  const lastClosing = closingOnOrBefore(today, closingDay);
-  const nextClosing = clampedDate(lastClosing.getUTCFullYear(), lastClosing.getUTCMonth() + 1, closingDay);
-  let due = clampedDate(lastClosing.getUTCFullYear(), lastClosing.getUTCMonth(), dueDay);
-  if (due <= lastClosing) due = clampedDate(lastClosing.getUTCFullYear(), lastClosing.getUTCMonth() + 1, dueDay);
-
-  return { lastClosing: iso(lastClosing), nextClosing: iso(nextClosing), dueDate: iso(due) };
-}
-
-export function nextCardPaymentDate(todayIso: string, dueDay: number): string {
-  const today = new Date(`${todayIso}T00:00:00.000Z`);
-  const year = today.getUTCFullYear();
-  const month = today.getUTCMonth();
-  const due = clampedDate(year, month, dueDay);
-  return iso(due >= today ? due : clampedDate(year, month + 1, dueDay));
-}
-
-/** The balance and purchases use the database's two-decimal scale, including legacy PYG amounts. */
-export function calculateCardStatementAmount(balance: string, purchases: readonly string[]): string | null {
-  const balanceMinor = roundToMinorUnits(balance, 2);
-  if (balanceMinor === null) return null;
-
-  let remaining = balanceMinor;
-  for (const purchase of purchases) {
-    const amountMinor = roundToMinorUnits(purchase, 2);
-    if (amountMinor === null || amountMinor <= 0n) return null;
-    remaining -= amountMinor;
-  }
-  return minorUnitsToDecimal(remaining > 0n ? remaining : 0n, 2);
+export function nextCardPaymentDate(cycle: CardCycle, today: string): string {
+  return cycle.statement.due >= today ? cycle.statement.due : cycle.next.due;
 }
 
 export function daysUntil(targetIso: string, todayIso: string): number {
-  return Math.round((Date.parse(`${targetIso}T00:00:00.000Z`) - Date.parse(`${todayIso}T00:00:00.000Z`)) / 86_400_000);
+  return (civilTime(targetIso).getTime() - civilTime(todayIso).getTime()) / 86_400_000;
 }
 
 export function accountLabel(account: Pick<PersonalAccount, "accountType" | "institution" | "name" | "accountNumber">): string {

@@ -1,3 +1,4 @@
+import { formatCivilDate } from "../../src/lib/finance/local-date";
 import { authenticatedTest, expect } from "./fixtures/authenticated";
 import { openMainNavigation } from "./fixtures/navigation";
 
@@ -83,7 +84,7 @@ authenticatedTest.describe("beneficios de tarjetas", () => {
     await expect(movementCard).toBeVisible();
     await movementCard.selectOption(cardId);
     await authenticatedPage.getByLabel("Importe").fill("50000");
-    await authenticatedPage.getByLabel("Fecha").fill(dates.occurredOn);
+    await authenticatedPage.getByLabel("Fecha").fill(formatCivilDate(dates.occurredOn));
     await authenticatedPage.getByLabel("Comercio", { exact: true }).fill(merchant);
     const matchedStatus = authenticatedPage.getByRole("status").filter({ hasText: "Beneficio encontrado" });
     await expect(matchedStatus).toBeVisible();
@@ -94,7 +95,7 @@ authenticatedTest.describe("beneficios de tarjetas", () => {
     const unmatchedMerchant = `${merchant} sin coincidencia`;
     await authenticatedPage.getByLabel("Tarjeta de crédito").selectOption(cardId);
     await authenticatedPage.getByLabel("Importe").fill("25000");
-    await authenticatedPage.getByLabel("Fecha").fill(dates.occurredOn);
+    await authenticatedPage.getByLabel("Fecha").fill(formatCivilDate(dates.occurredOn));
     await authenticatedPage.getByLabel(/Comercio/).fill(unmatchedMerchant);
     await expect(authenticatedPage.getByRole("status").filter({ hasText: "No coincide" })).toBeVisible();
     await authenticatedPage.getByRole("button", { name: "Guardar operación" }).click();

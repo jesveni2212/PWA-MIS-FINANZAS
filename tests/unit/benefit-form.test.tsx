@@ -144,10 +144,10 @@ describe("BenefitForm", () => {
   it("rejects invalid dates, weekdays, caps and unsafe source URLs before saving", () => {
     render(<BenefitForm initialValue={savedBenefit} periodStart="2026-09-01" />);
     const form = screen.getByRole("button", { name: "Guardar beneficio" }).closest("form")!;
-    fireEvent.change(screen.getByLabelText("Hasta"), { target: { value: "2026-08-01" } });
+    fireEvent.change(screen.getByLabelText("Hasta"), { target: { value: "01/08/2026" } });
     fireEvent.submit(form);
     expect(screen.getByRole("alert")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Hasta"), { target: { value: "2026-09-30" } });
+    fireEvent.change(screen.getByLabelText("Hasta"), { target: { value: "30/09/2026" } });
     fireEvent.click(screen.getByLabelText("Martes")); fireEvent.submit(form);
     expect(screen.getByRole("alert")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Martes"));
