@@ -6,8 +6,8 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: "Finanzas",
     start_url: "/",
     display: "standalone",
-    background_color: "#f4f8f6",
-    theme_color: "#087e6b",
+    background_color: "#0d0f0d",
+    theme_color: "#0d0f0d",
     lang: "es",
     icons: [
       { src: "/brand/logo-192.png", sizes: "192x192", type: "image/png" },

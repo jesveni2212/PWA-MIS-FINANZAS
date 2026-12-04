@@ -42,3 +42,14 @@
 body { margin: 0; min-width: 320px; background: var(--ink); color: var(--text); font-family: var(--font-sans); }
 
 ::selection { background: var(--signal); color: var(--ink); }
+
+/* Sensación de app en el teléfono. Fuera de @layer para ganar a las utilidades de Tailwind. */
+button, a, input, select, textarea, label { touch-action: manipulation; }
+/* iOS hace zoom al enfocar un campo con letra menor de 16 px. */
+@media (pointer: coarse) {
+  input, select, textarea { font-size: max(1rem, 1em); }
+}
+/* Instalada en la pantalla de inicio no rebota ni recarga al arrastrar. */
+@media (display-mode: standalone) {
+  html, body { overscroll-behavior: none; }
+}
