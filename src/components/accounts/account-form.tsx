@@ -56,7 +56,7 @@ export function AccountForm({ account, accounts = [], onCreated, onCancel }: Acc
   const isCreditCard = accountType === "credit_card";
   const isCash = accountType === "cash";
   const decimals = currency === "PYG" ? 0 : 2;
-  const paymentChoices = accounts.filter((candidate) => candidate.accountType === "bank" && candidate.currency === currency);
+  const paymentChoices = accounts.filter((candidate) => !candidate.retiredAt && candidate.accountType === "bank" && candidate.currency === currency);
 
   useEffect(() => {
     const updateOnlineState = () => setIsOnline(navigator.onLine !== false);

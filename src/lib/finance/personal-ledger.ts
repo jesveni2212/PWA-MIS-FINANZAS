@@ -39,6 +39,7 @@ export function validateOperationAccounts(
 ): string | null {
   const source = sourceAccountId ? accounts.find((account) => account.id === sourceAccountId) : undefined;
   const destination = destinationAccountId ? accounts.find((account) => account.id === destinationAccountId) : undefined;
+  if (source?.retiredAt || destination?.retiredAt) return "La cuenta está dada de baja. Recuperala antes de usarla.";
   const validSource = source && source.accountType !== "credit_card";
   const validDestination = destination && destination.accountType !== "credit_card";
 
@@ -127,7 +128,10 @@ async function transactionRpc(rpc: string, args: Record<string, unknown>, messag
     // Only known PostgreSQL validation errors confirm this attempt rolled back.
     const rejected = /^(22|23)[A-Z0-9]{3}$/.test(error.code)
       || (error.code === "42501" && ["Source account ownership is required", "Destination account ownership is required"].includes(error.message));
-    throw Object.assign(new Error(conflict ? "Ese movimiento ya cambió. Sincronizá para ver la versión actual." : message), {
+    throw Object.assign(new Error(conflict ? "Ese movimiento ya cambió. Sincronizá para ver la versión actual."
+      : error.message === "Account is retired" ? "La cuenta está dada de baja. Recuperala antes de usarla."
+      : error.message === "Movement has a purged account" ? "Este movimiento conserva una cuenta eliminada y no se puede modificar."
+      : message), {
       status,
       rejected,
       conflict,

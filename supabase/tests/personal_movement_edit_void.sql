@@ -71,6 +71,12 @@ begin
   exception when sqlstate 'PT409' then null;
   end;
 
+  begin
+    delete from public.accounts where id = v_cash;
+    raise exception 'Nonzero opening balance was destroyed';
+  exception when foreign_key_violation then null;
+  end;
+  update public.accounts set initial_balance = 0 where id = v_cash;
   delete from public.accounts where id = v_cash;
   if not found then
     raise exception 'The voided movement blocked account deletion';

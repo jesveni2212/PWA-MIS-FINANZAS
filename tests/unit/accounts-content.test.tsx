@@ -55,20 +55,18 @@ describe("AccountsContent", () => {
     expect(await screen.findByText("Efectivo", { selector: "h3" })).toBeInTheDocument();
     expect(mockedLoadPersonalLedger).toHaveBeenCalledTimes(2);
   });
-  it("deletes an account after confirmation and explains accounts with movements", async () => {
+  it("rejects retirement during preview when the server balance is nonzero", async () => {
     mockedLoadPersonalLedger.mockResolvedValue(populatedLedger);
-    const eq = vi.fn().mockResolvedValue({ error: { code: "23503" } });
-    mockedCreateClient.mockReturnValue({ from: vi.fn(() => ({ delete: vi.fn(() => ({ eq })) })) } as never);
+    const rpc = vi.fn().mockResolvedValue({ error: { code: "23514" } });
+    mockedCreateClient.mockReturnValue({ rpc } as never);
     render(
       <PersonalFinanceProvider initialLedger={populatedLedger} initialLedgerUpdatedAt="2026-09-09T00:00:00.000Z" userId="accounts-delete">
         <AccountsContent />
       </PersonalFinanceProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Eliminar" }));
-    expect(await screen.findByText(/no se puede deshacer.*movimientos pendientes.*otros dispositivos/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Confirmar eliminación" }));
-    expect(await screen.findByText(/No se puede eliminar.*movimientos.*anulalos/i)).toBeInTheDocument();
-    expect(eq).toHaveBeenCalledWith("id", "cash-1");
+    fireEvent.click(screen.getByRole("button", { name: "Dar de baja" }));
+    expect(await screen.findByText(/saldo debe ser exactamente cero/i)).toBeInTheDocument();
+    expect(rpc).toHaveBeenCalledWith("retire_personal_account", { p_account_id: "cash-1", p_expected_benefits: null });
   });
 });
 
@@ -168,13 +166,13 @@ describe("Card statements and reminders", () => {
     expect(button).toBeDisabled();
   });
 
-  it("does not create a reminder with an existing name", async () => {
+  it("does not create another reminder already linked to that card", async () => {
     const { reminders } = mockCardQueries({ hasReminder: true });
     renderCard("reminder-existing");
     fireEvent.click(screen.getByRole("button", { name: "Recordarme el pago" }));
 
     expect(await screen.findByText(/ya existe un recordatorio/i)).toBeInTheDocument();
-    expect(reminders.eq).toHaveBeenCalledWith("name", "Pago de tarjeta GNB · Visa (…5678)");
+    expect(reminders.eq).toHaveBeenCalledWith("account_id", "credit-1");
     expect(mockedCreateReminder).not.toHaveBeenCalled();
   });
 
@@ -196,23 +194,23 @@ describe("confirmed credit-card deletion", () => {
   it("shows singular and keeps the warning when the count changes to zero", async () => {
     const { rpc } = mockCardQueries();
     const deletion = vi.fn().mockResolvedValueOnce({ data: 1, error: null }).mockResolvedValueOnce({ data: 0, error: null });
-    rpc.mockImplementation((name: string, args: unknown) => name === "delete_personal_credit_card"
+    rpc.mockImplementation((name: string, args: unknown) => name === "retire_personal_account"
       ? deletion(args) : { abortSignal: vi.fn().mockResolvedValue({ data: "0", error: null }) });
     renderCard("delete-singular");
-    fireEvent.click(screen.getByRole("button", { name: "Eliminar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dar de baja" }));
     expect(await screen.findByText("Se eliminará 1 beneficio de esta tarjeta (aunque esté en borrador, vencido o desactivado).")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Confirmar eliminación" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar baja" }));
     expect(await screen.findByText("La cantidad cambió. Revisá y confirmá de nuevo.")).toBeInTheDocument();
     expect(screen.queryByText(/Se eliminará[n]? \d+ beneficio/)).not.toBeInTheDocument();
   });
 
   it("omits the benefit message when the initial count is zero", async () => {
     const { rpc } = mockCardQueries();
-    rpc.mockImplementation((name: string) => name === "delete_personal_credit_card"
+    rpc.mockImplementation((name: string) => name === "retire_personal_account"
       ? Promise.resolve({ data: 0, error: null }) : { abortSignal: vi.fn().mockResolvedValue({ data: "0", error: null }) });
     renderCard("delete-zero");
-    fireEvent.click(screen.getByRole("button", { name: "Eliminar" }));
-    expect(await screen.findByRole("button", { name: "Confirmar eliminación" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Dar de baja" }));
+    expect(await screen.findByRole("button", { name: "Confirmar baja" })).toBeInTheDocument();
     expect(screen.queryByText(/Se eliminará[n]? \d+ beneficio/)).not.toBeInTheDocument();
     expect(screen.queryByText(/La cantidad cambió/)).not.toBeInTheDocument();
   });
@@ -221,29 +219,29 @@ describe("confirmed credit-card deletion", () => {
     const { rpc, from } = mockCardQueries();
     const deletion = vi.fn().mockResolvedValueOnce({ data: 2, error: null })
       .mockResolvedValueOnce({ data: 3, error: null }).mockResolvedValueOnce({ data: null, error: null });
-    rpc.mockImplementation((name: string, args: unknown) => name === "delete_personal_credit_card"
+    rpc.mockImplementation((name: string, args: unknown) => name === "retire_personal_account"
       ? deletion(args) : { abortSignal: vi.fn().mockResolvedValue({ data: "0", error: null }) });
     renderCard("delete-confirmed");
-    fireEvent.click(screen.getByRole("button", { name: "Eliminar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dar de baja" }));
     expect(await screen.findByText(/Se eliminarán 2 beneficios/)).toBeInTheDocument();
     expect(deletion).toHaveBeenNthCalledWith(1, { p_account_id: "credit-1", p_expected_benefits: null });
-    fireEvent.click(screen.getByRole("button", { name: "Confirmar eliminación" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar baja" }));
     expect(await screen.findByText(/La cantidad cambió.*Se eliminarán 3 beneficios/)).toBeInTheDocument();
     expect(deletion).toHaveBeenNthCalledWith(2, { p_account_id: "credit-1", p_expected_benefits: 2 });
-    fireEvent.click(screen.getByRole("button", { name: "Confirmar eliminación" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar baja" }));
     await waitFor(() => expect(deletion).toHaveBeenNthCalledWith(3, { p_account_id: "credit-1", p_expected_benefits: 3 }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirmar eliminación" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirmar baja" })).not.toBeInTheDocument());
     expect(from).not.toHaveBeenCalled();
   });
 
-  it("blocks deletion before confirmation while either account direction has movements", async () => {
+  it("blocks retirement before confirmation for a nonzero card balance", async () => {
     const { rpc } = mockCardQueries();
-    rpc.mockImplementation((name: string) => name === "delete_personal_credit_card"
-      ? Promise.resolve({ data: null, error: { code: "23503" } })
+    rpc.mockImplementation((name: string) => name === "retire_personal_account"
+      ? Promise.resolve({ data: null, error: { code: "23514" } })
       : { abortSignal: vi.fn().mockResolvedValue({ data: "0", error: null }) });
     renderCard("delete-movements");
-    fireEvent.click(screen.getByRole("button", { name: "Eliminar" }));
-    expect(await screen.findByText(/tiene movimientos.*Primero anulalos/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Confirmar eliminación" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Dar de baja" }));
+    expect(await screen.findByText(/saldo debe ser exactamente cero/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirmar baja" })).not.toBeInTheDocument();
   });
 });

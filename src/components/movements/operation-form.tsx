@@ -85,7 +85,7 @@ export function OperationForm({ accounts, initialOperationType, initialAccountId
   const editRequestRef = useRef<{ payload: string; id: string } | null>(null);
   const original = editing?.original;
   const initialType = original?.operationType ?? initialOperationType ?? "expense";
-  const presetCard = accounts.find((account) => account.id === initialAccountId && account.accountType === "credit_card");
+  const presetCard = accounts.find((account) => !account.retiredAt && account.id === initialAccountId && account.accountType === "credit_card");
   const [operationType, setOperationType] = useState(initialType);
   const [source, setSource] = useState(() => original ? original.sourceAccountId ?? "" :
     initialType === "card_purchase" ? presetCard?.id ?? "" : initialType === "card_payment" ? presetCard?.paymentAccountId ?? "" : "");
@@ -102,8 +102,8 @@ export function OperationForm({ accounts, initialOperationType, initialAccountId
   const [message, setMessage] = useState("");
   const [benefitsStale, setBenefitsStale] = useState(false);
   const [saving, setSaving] = useState(false);
-  const available = useMemo(() => accounts.filter((account) => account.accountType !== "credit_card"), [accounts]);
-  const cards = useMemo(() => accounts.filter((account) => account.accountType === "credit_card"), [accounts]);
+  const available = useMemo(() => accounts.filter((account) => !account.retiredAt && account.accountType !== "credit_card"), [accounts]);
+  const cards = useMemo(() => accounts.filter((account) => !account.retiredAt && account.accountType === "credit_card"), [accounts]);
   const selectedCard = useMemo(() => cards.find((account) => account.id === source) ?? null, [cards, source]);
   const amountAccount = accounts.find((account) => account.id === (operationType === "income" ? destination : source));
   const currency = amountAccount?.currency === "USD" ? "USD" : "PYG";

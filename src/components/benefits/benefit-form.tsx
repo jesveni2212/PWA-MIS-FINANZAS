@@ -44,7 +44,7 @@ export function BenefitForm({ initialValue, template, periodStart, onSaved, onCa
   const id = useId();
   const finance = usePersonalFinance();
   const { createBenefit, updateBenefit } = usePersonalBenefits();
-  const cards = finance.ledger.accounts.filter((account) => account.accountType === "credit_card");
+  const cards = finance.ledger.accounts.filter((account) => !account.retiredAt && account.accountType === "credit_card");
   const seed = initialValue ?? template;
   const [accountId, setAccountId] = useState(seed?.accountId ?? "");
   const [merchant, setMerchant] = useState(seed?.merchantName ?? "");

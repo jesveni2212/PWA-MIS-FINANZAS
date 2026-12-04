@@ -18,12 +18,12 @@ type CurrencySummary = {
 
 function accountName(accountId: string | null, accounts: PersonalAccount[]) {
   const account = accounts.find((item) => item.id === accountId);
-  return account ? `${account.institution} · ${account.name}` : "una cuenta";
+  return account ? `${account.institution} · ${account.name}${account.retiredAt ? " (dada de baja)" : ""}` : "una cuenta";
 }
 
 function transactionTitle(transaction: PersonalTransaction, accounts: PersonalAccount[]) {
-  const source = accountName(transaction.sourceAccountId, accounts);
-  const destination = accountName(transaction.destinationAccountId, accounts);
+  const source = transaction.purgedSourceLabel ?? accountName(transaction.sourceAccountId, accounts);
+  const destination = transaction.purgedDestinationLabel ?? accountName(transaction.destinationAccountId, accounts);
   if (transaction.operationType === "income") return `Ingreso a ${destination}`;
   if (transaction.operationType === "expense") return `Gasto desde ${source}`;
   if (transaction.operationType === "card_purchase") return `Compra con ${source}`;
@@ -34,6 +34,7 @@ function transactionTitle(transaction: PersonalTransaction, accounts: PersonalAc
 function createCurrencySummaries(accounts: PersonalAccount[]): CurrencySummary[] {
   const totals = new Map<string, Omit<CurrencySummary, "currency" >>();
   for (const account of accounts) {
+    if (account.retiredAt) continue;
     const current = totals.get(account.currency) ?? { availableTotal: 0, creditDebtTotal: 0, netWorth: 0 };
     if (account.accountType === "credit_card") current.creditDebtTotal += account.currentBalance;
     else current.availableTotal += account.currentBalance;
@@ -59,9 +60,9 @@ export function PersonalDashboard({ initialReminders = [] }: { initialReminders?
   }, [refresh]);
 
   const summaries = useMemo(() => createCurrencySummaries(ledger.accounts), [ledger.accounts]);
-  const creditCards = ledger.accounts.filter((account) => account.accountType === "credit_card");
+  const creditCards = ledger.accounts.filter((account) => !account.retiredAt && account.accountType === "credit_card");
 
-  const hasAccounts = ledger.accounts.length > 0;
+  const hasAccounts = ledger.accounts.some((account) => !account.retiredAt);
   const upcomingReminder = useMemo(() => initialReminders
     .filter((item) => item.reminder.active && item.occurrence?.status === "pending")
     .sort((left, right) => (left.occurrence?.dueOn ?? left.reminder.nextDueOn).localeCompare(right.occurrence?.dueOn ?? right.reminder.nextDueOn))[0] ?? null, [initialReminders]);

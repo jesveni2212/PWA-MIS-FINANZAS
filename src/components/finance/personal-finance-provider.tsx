@@ -80,7 +80,7 @@ function pendingCounts(records: PendingTransaction[]): Pick<SyncResult, "pending
 
 function mergePendingTransactions(baseLedger: PersonalLedger, pending: PendingTransaction[]): PersonalLedger {
   return pending.reduce((nextLedger, operation) => {
-    const next = applyPendingTransaction(nextLedger, operation.draft, operation.id);
+    const next = applyPendingTransaction(nextLedger, operation.draft, operation.id, operation.delivery !== "rejected");
     if (next === nextLedger) return next;
     return {
       ...next,
@@ -172,6 +172,7 @@ function PersonalFinanceProviderForUser({ userId, initialLedger, initialLedgerUp
 
   const refresh = useCallback(async (): Promise<void> => {
     await refreshLedger();
+    setSyncRevision((revision) => revision + 1);
   }, [refreshLedger]);
 
   const readOutbox = useCallback(async () => {

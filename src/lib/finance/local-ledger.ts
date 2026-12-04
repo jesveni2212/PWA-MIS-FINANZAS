@@ -7,7 +7,7 @@ function nullableText(value: string | null | undefined): string | null {
   return normalized || null;
 }
 
-export function applyPendingTransaction(ledger: PersonalLedger, draft: PersonalTransactionDraft, pendingId: string): PersonalLedger {
+export function applyPendingTransaction(ledger: PersonalLedger, draft: PersonalTransactionDraft, pendingId: string, affectBalances = true): PersonalLedger {
   void pendingId;
   const clientOperationId = draft.clientOperationId;
   if (!clientOperationId || ledger.transactions.some((transaction) => transaction.clientOperationId === clientOperationId || transaction.id === `pending:${clientOperationId}`)) {
@@ -17,6 +17,9 @@ export function applyPendingTransaction(ledger: PersonalLedger, draft: PersonalT
   const accounts = ledger.accounts.map((account) => ({ ...account }));
   const source = draft.sourceAccountId ? accounts.find((account) => account.id === draft.sourceAccountId) : undefined;
   const destination = draft.destinationAccountId ? accounts.find((account) => account.id === draft.destinationAccountId) : undefined;
+  // Keep the rejected row visible for review, without applying its amount.
+  const blockedAccount = Boolean(source?.retiredAt || destination?.retiredAt)
+    || Boolean(draft.sourceAccountId && !source) || Boolean(draft.destinationAccountId && !destination);
   const amount = roundToMinorUnits(String(draft.amount), 2);
   if (amount === null) return ledger;
 
@@ -55,7 +58,7 @@ export function applyPendingTransaction(ledger: PersonalLedger, draft: PersonalT
 
   return {
     accounts: accounts.map((account) => {
-      const delta = deltas.get(account.id);
+      const delta = affectBalances && !blockedAccount ? deltas.get(account.id) : undefined;
       const balance = roundToMinorUnits(String(account.currentBalance), 2);
       return delta === undefined || balance === null ? account
         : { ...account, currentBalance: Number(minorUnitsToDecimal(balance + delta, 2)) };

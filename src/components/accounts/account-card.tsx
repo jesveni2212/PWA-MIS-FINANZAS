@@ -127,11 +127,11 @@ export function AccountCard({
         {cycle && onCreateReminder ? <button className={`${buttonClass} disabled:opacity-60`} disabled={reminderLocked} onClick={() => void onCreateReminder()} type="button">Recordarme el pago</button> : null}
       </> : null}
       {onEdit ? <button className={buttonClass} onClick={onEdit} type="button">Editar</button> : null}
-      {onDelete && !confirmingDelete ? <button className={`${buttonClass} text-danger`} disabled={deleteBusy} onClick={() => void prepareDelete()} type="button">Eliminar</button> : null}
+      {onDelete && !confirmingDelete ? <button className={`${buttonClass} text-danger`} disabled={deleteBusy} onClick={() => void prepareDelete()} type="button">Dar de baja</button> : null}
       {onDelete && confirmingDelete ? <>
-        <p className="w-full text-sm text-danger" role="status">Esta eliminación no se puede deshacer. Los movimientos pendientes de sincronizar en otros dispositivos pueden quedar sin cuenta.</p>
+        <p className="w-full text-sm text-danger" role="status">Solo se admite saldo exactamente cero. Con movimientos, tenés 30 días para recuperar la cuenta; después se eliminará definitivamente. Sin movimientos se elimina ahora. Los beneficios se eliminan y no vuelven. Los movimientos pendientes de otros dispositivos serán rechazados.</p>
         {countChanged || (benefitCount !== undefined && benefitCount > 0) ? <p className="w-full text-sm text-danger" role="status">{countChanged ? "La cantidad cambió. Revisá y confirmá de nuevo." : ""}{countChanged && benefitCount ? " " : ""}{benefitCount === 1 ? "Se eliminará 1 beneficio de esta tarjeta (aunque esté en borrador, vencido o desactivado)." : benefitCount ? `Se eliminarán ${benefitCount} beneficios de esta tarjeta, incluidos borradores, vencidos y desactivados.` : ""}</p> : null}
-        <button className={`${buttonClass} bg-danger/15 text-danger`} disabled={deleteBusy} onClick={() => void confirmDelete()} type="button">Confirmar eliminación</button>
+        <button className={`${buttonClass} bg-danger/15 text-danger`} disabled={deleteBusy} onClick={() => void confirmDelete()} type="button">Confirmar baja</button>
         <button className={buttonClass} disabled={deleteBusy} onClick={() => setConfirmingDelete(false)} type="button">Cancelar</button>
       </> : null}
     </div>

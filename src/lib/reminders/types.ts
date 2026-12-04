@@ -17,6 +17,7 @@ export type ReminderOccurrence = {
 };
 
 export type Reminder = {
+  accountId?: string | null;
   id: string;
   name: string;
   category: string | null;
@@ -39,6 +40,7 @@ export type ReminderWithOccurrence = {
 };
 
 export type ReminderDraft = {
+  accountId?: string | null;
   name: string;
   category: string | null;
   amount: number | null;

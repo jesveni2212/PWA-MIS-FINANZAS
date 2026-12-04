@@ -59,6 +59,7 @@ export function normalizeReminderRow(value: unknown): ReminderWithOccurrence {
   return {
     reminder: {
       id,
+      ...(row.account_id === undefined ? {} : { accountId: textValue(row, "account_id", true) }),
       name: textValue(row, "name") as string,
       category: textValue(row, "category", true),
       amount: numberValue(row, "amount", true),
@@ -94,13 +95,14 @@ async function callRpc<T>(name: string, args: Record<string, unknown>): Promise<
 }
 
 export async function loadReminders(): Promise<ReminderWithOccurrence[]> {
-  const { data, error } = await createClient().from("financial_reminders").select("id,name,category,amount,currency,recurrence_type,recurrence_config,start_date,next_due_on,notify_days_before,timezone,active,created_at,updated_at,financial_reminder_occurrences(id,due_on,status,resolved_at)").order("next_due_on", { ascending: true });
+  const { data, error } = await createClient().from("financial_reminders").select("id,account_id,name,category,amount,currency,recurrence_type,recurrence_config,start_date,next_due_on,notify_days_before,timezone,active,created_at,updated_at,financial_reminder_occurrences(id,due_on,status,resolved_at)").order("next_due_on", { ascending: true });
   if (error) throw new Error(reminderLoadError);
   return (data as unknown[]).map(normalizeReminderRow);
 }
 
 export async function createReminder(input: ReminderDraft): Promise<string> {
   return callRpc<string>("create_personal_reminder", {
+    ...(input.accountId === undefined ? {} : { p_account_id: input.accountId }),
     p_name: input.name.trim(), p_category: nullableText(input.category), p_amount: input.amount, p_currency: input.currency,
     p_recurrence_type: input.recurrenceRule.type, p_recurrence_config: configForRule(input.recurrenceRule), p_start_date: input.startDate,
     p_notify_days_before: input.notifyDaysBefore, p_timezone: input.timezone,

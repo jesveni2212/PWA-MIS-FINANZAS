@@ -8,7 +8,7 @@ select has_table('public', 'notification_preferences', 'notification preferences
 select has_table('public', 'push_subscriptions', 'push subscriptions table exists');
 select has_table('public', 'notification_deliveries', 'notification deliveries table exists');
 
-select has_function('public', 'create_personal_reminder', array['text', 'text', 'numeric', 'text', 'text', 'jsonb', 'date', 'smallint', 'text'], 'create RPC exists');
+select has_function('public', 'create_personal_reminder', array['text', 'text', 'numeric', 'text', 'text', 'jsonb', 'date', 'smallint', 'text', 'uuid'], 'create RPC exists');
 select has_function('public', 'resolve_personal_reminder_occurrence', array['uuid', 'text'], 'resolve RPC exists');
 select has_function('public', 'postpone_personal_reminder_occurrence', array['uuid', 'date'], 'postpone RPC exists');
 select has_function('public', 'delete_personal_reminder', array['uuid'], 'delete RPC exists');

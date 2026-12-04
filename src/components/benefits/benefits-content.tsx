@@ -29,18 +29,19 @@ export function BenefitsContent({ periodStart }: { periodStart: string }) {
   const [notice, setNotice] = useState<{ message: string; month?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [changingPeriod, startTransition] = useTransition();
-  const cards = finance.ledger.accounts.filter((account) => account.accountType === "credit_card");
+  const cards = finance.ledger.accounts.filter((account) => !account.retiredAt && account.accountType === "credit_card");
   const cardsUnavailable = finance.freshness === "offline" && finance.lastUpdatedAt === null;
   const cardsLoading = finance.isSyncing && !cards.length;
   const groups = useMemo(() => {
     const result = new Map<string, { label: string; benefits: PersonalBenefit[] }>();
     for (const benefit of benefits) {
+      if (finance.ledger.accounts.some((account) => account.id === benefit.accountId && account.retiredAt)) continue;
       let group = result.get(benefit.accountId);
       if (!group) { group = { label: benefit.accountLabel, benefits: [] }; result.set(benefit.accountId, group); }
       group.benefits.push(benefit);
     }
     return [...result.entries()];
-  }, [benefits]);
+  }, [benefits, finance.ledger.accounts]);
 
   async function runAction(action: () => Promise<void>) {
     setBusy(true); setActionError(""); setNotice(null);

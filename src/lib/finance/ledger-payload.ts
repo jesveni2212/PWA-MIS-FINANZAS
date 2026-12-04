@@ -53,6 +53,12 @@ function optionalDate(value: unknown): string | null {
   return value;
 }
 
+function optionalTimestamp(value: unknown): string | null {
+  const timestamp = optionalText(value);
+  if (timestamp !== null && !Number.isFinite(Date.parse(timestamp))) throw new Error(personalLedgerLoadError);
+  return timestamp;
+}
+
 function nullableId(value: unknown): string | null {
   return nullableText(value);
 }
@@ -99,6 +105,7 @@ export function parsePersonalLedgerPayload(payload: unknown): PersonalLedger {
         name: requiredText(value.name),
         currency: requiredText(value.currency),
         currentBalance: numberValue(value.current_balance),
+        ...(value.retired_at === undefined ? {} : { retiredAt: optionalTimestamp(value.retired_at) }),
         accountNumber: optionalText(value.account_number),
         creditLimit: optionalNumber(value.credit_limit),
         closingDay: optionalNumber(value.statement_closing_day),
@@ -121,6 +128,8 @@ export function parsePersonalLedgerPayload(payload: unknown): PersonalLedger {
         id: requiredText(value.id),
         operationType: value.operation_type,
         ...(clientOperationId === null ? {} : { clientOperationId }),
+        ...(value.purged_source_label === undefined ? {} : { purgedSourceLabel: optionalText(value.purged_source_label) }),
+        ...(value.purged_destination_label === undefined ? {} : { purgedDestinationLabel: optionalText(value.purged_destination_label) }),
         sourceAccountId,
         destinationAccountId,
         amount: numberValue(value.amount),

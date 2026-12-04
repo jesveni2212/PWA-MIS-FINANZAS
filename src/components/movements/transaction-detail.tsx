@@ -1,3 +1,4 @@
+import { movementHasRetiredAccount } from "@/lib/finance/account-retirement";
 import { formatCivilDate } from "@/lib/finance/local-date";
 import { useId, useRef, useState } from "react";
 
@@ -27,13 +28,16 @@ const operationLabels: Record<PersonalTransaction["operationType"], string> = {
 function accountLabel(id: string | null, accounts: PersonalAccount[]): string {
   if (!id) return "No especificada";
   const account = accounts.find((item) => item.id === id);
-  return account ? `${account.institution} · ${account.name}` : "Cuenta personal";
+  return account ? `${account.institution} · ${account.name}${account.retiredAt ? " (dada de baja)" : ""}` : "Cuenta personal";
 }
 
 export function transactionTitle(transaction: PersonalTransaction, accounts: PersonalAccount[]): string {
-  const title = (id: string | null) => accounts.find((item) => item.id === id)?.institution ?? "una cuenta";
-  const source = title(transaction.sourceAccountId);
-  const destination = title(transaction.destinationAccountId);
+  const title = (id: string | null, purged?: string | null) => {
+    const account = accounts.find((item) => item.id === id);
+    return purged ?? (account ? account.institution + (account.retiredAt ? " (dada de baja)" : "") : "una cuenta");
+  };
+  const source = title(transaction.sourceAccountId, transaction.purgedSourceLabel);
+  const destination = title(transaction.destinationAccountId, transaction.purgedDestinationLabel);
   if (transaction.operationType === "income") return `Ingreso a ${destination}`;
   if (transaction.operationType === "expense") return `Gasto desde ${source}`;
   if (transaction.operationType === "card_purchase") return `Compra con ${source}`;
@@ -59,6 +63,7 @@ export function TransactionDetail({ transaction, accounts, hidden = false, onNot
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const currency = transaction.currency ?? "PYG";
+  const locked = movementHasRetiredAccount(transaction, accounts);
   const pending = transaction.syncStatus === "pending" || transaction.syncStatus === "review";
   const canDiscard = transaction.canDiscardLocally === true;
 
@@ -99,8 +104,8 @@ export function TransactionDetail({ transaction, accounts, hidden = false, onNot
     <dl className="grid gap-2 sm:grid-cols-2">
       <div><dt className="text-muted">Fecha</dt><dd><time dateTime={transaction.occurredOn}>{formatCivilDate(transaction.occurredOn)}</time></dd></div>
       <div><dt className="text-muted">Importe</dt><dd><MoneyValue amount={transaction.amount} currency={currency} hidden={hidden} /></dd></div>
-      <div><dt className="text-muted">Cuenta de origen</dt><dd>{accountLabel(transaction.sourceAccountId, accounts)}</dd></div>
-      <div><dt className="text-muted">Cuenta de destino</dt><dd>{accountLabel(transaction.destinationAccountId, accounts)}</dd></div>
+      <div><dt className="text-muted">Cuenta de origen</dt><dd>{transaction.purgedSourceLabel ?? accountLabel(transaction.sourceAccountId, accounts)}</dd></div>
+      <div><dt className="text-muted">Cuenta de destino</dt><dd>{transaction.purgedDestinationLabel ?? accountLabel(transaction.destinationAccountId, accounts)}</dd></div>
       {transaction.category && <div><dt className="text-muted">Categoría</dt><dd>{transaction.category}</dd></div>}
       {transaction.merchant && <div><dt className="text-muted">Comercio</dt><dd>{transaction.merchant}</dd></div>}
       {transaction.note && <div className="sm:col-span-2"><dt className="text-muted">Nota</dt><dd>{transaction.note}</dd></div>}
@@ -114,6 +119,7 @@ export function TransactionDetail({ transaction, accounts, hidden = false, onNot
         </li>)}
       </ul>
     </div>}
+    {locked && !pending && <p className="text-muted">Este movimiento toca una cuenta dada de baja y no se puede editar ni anular.</p>}
     {pending ? transaction.clientOperationId && <div className="flex flex-wrap items-center gap-2">
       <button aria-controls={action === "discard" ? panelId : undefined} aria-expanded={action === "discard"}
         className={actionClass} disabled={busy || (!canDiscard && !isOnline)}
@@ -121,19 +127,19 @@ export function TransactionDetail({ transaction, accounts, hidden = false, onNot
         {canDiscard ? "Descartar" : "Comprobar envío"}
       </button>
       {!canDiscard && !isOnline && <p className="text-muted">Conectate para comprobar el envío.</p>}
-    </div> : isOnline && <div className="flex flex-wrap gap-2">
+    </div> : isOnline && !locked && <div className="flex flex-wrap gap-2">
       <button aria-controls={action === "edit" ? panelId : undefined} aria-expanded={action === "edit"} className={actionClass}
         disabled={busy} onClick={(event) => showAction("edit", event.currentTarget)} type="button">Editar</button>
       <button aria-controls={action === "void" ? panelId : undefined} aria-expanded={action === "void"} className={`${actionClass} text-danger`}
         disabled={busy || action === "edit"} onClick={(event) => showAction("void", event.currentTarget)} type="button">Anular</button>
     </div>}
-    {action === "edit" && <div id={panelId}>
+    {action === "edit" && !locked && <div id={panelId}>
       <OperationForm accounts={accounts} editing={{ original: transaction, onCancel: closeAction, onSaved: () => {
         closeAction();
         onNotice("Movimiento actualizado.");
       } }} />
     </div>}
-    {(action === "void" || action === "discard") && <div aria-label={action === "void" ? "Confirmar anulación" : "Confirmar movimiento local"}
+    {(action === "discard" || (action === "void" && !locked)) && <div aria-label={action === "void" ? "Confirmar anulación" : "Confirmar movimiento local"}
       className="grid gap-3 rounded-xl border border-border bg-background/60 p-4" id={panelId} role="group">
       <p>{action === "void" ? "¿Anular este movimiento? Se actualizarán los saldos y los beneficios asociados."
         : canDiscard ? "¿Descartar este movimiento de la cola local?"

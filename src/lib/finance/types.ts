@@ -24,6 +24,8 @@ export type PersonalAccount = {
   name: string;
   currency: string;
   currentBalance: number;
+  /** Missing in pre-retirement offline snapshots. */
+  retiredAt?: string | null;
   accountNumber?: string | null;
   creditLimit?: number | null;
   closingDay?: number | null;
@@ -34,6 +36,8 @@ export type PersonalAccount = {
 };
 
 export type PersonalTransaction = {
+  purgedSourceLabel?: string | null;
+  purgedDestinationLabel?: string | null;
   id: string;
   operationType: OperationType;
   sourceAccountId: string | null;
