@@ -290,7 +290,7 @@ describe("offline storage", () => {
 const benefit: PersonalBenefit = {
   id: "benefit-1", accountId: "card-1", accountLabel: "Banco · Visa", merchantName: "Super", merchantAliases: [],
   benefitType: "rebate", rateBps: 2500, purchaseCap: 1000, rebateCap: 250, usedPurchase: 200, usedRebate: 50,
-  currency: "PYG", recurrence: "monthly", weekdays: [2], validFrom: "2026-09-01", validUntil: "2026-09-30",
+  currency: "PYG", recurrence: "monthly", capPeriod: "validity", weekdays: [2], validFrom: "2026-09-01", validUntil: "2026-09-30",
   channel: "all", conditions: null, sourceUrl: null, sourceCheckedAt: null, status: "active",
 };
 
@@ -305,6 +305,69 @@ describe("benefits provider/cache boundary", () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
     Object.values(repository).forEach((mock) => mock.mockReset());
     repository.loadPersonalBenefits.mockResolvedValue([benefit]);
+  });
+
+
+  const annual = { ...benefit, weekdays: [3], validFrom: "2027-02-01", validUntil: "2027-12-31", capPeriod: "monthly" as const };
+  const febInput = { accountId: "card-1", merchant: "Super", amount: 100, occurredOn: "2027-02-03", currency: "PYG" };
+  const marchInput = { ...febInput, occurredOn: "2027-03-03" };
+
+  it("loads and caches the purchase month independently of the listing month", async () => {
+    const february = { ...annual, usedPurchase: 1000, usedRebate: 250 };
+    const march = { ...annual, usedPurchase: 0, usedRebate: 0 };
+    repository.loadPersonalBenefits.mockImplementation(async (month: string) => month === "2027-02-01" ? [february] : [march]);
+    render(tree("user-a", [march], "2027-03-01"));
+    await act(async () => undefined);
+    expect(context.canPreview(febInput)).toBe(false);
+    await act(async () => { await context.ensurePreviewPeriod(febInput.occurredOn); });
+    expect(context.preview(febInput)?.estimatedRebate).toBe(0);
+    expect(context.preview(marchInput)?.estimatedRebate).toBe(25);
+    expect(repository.loadPersonalBenefits).toHaveBeenCalledWith("2027-02-01");
+    expect((await readBenefitsCache("user-a", "2027-02-01"))?.benefits).toEqual([february]);
+    expect((await readBenefitsCache("user-a", "2027-03-01"))?.benefits).toEqual([march]);
+  });
+
+  it("declines an offline estimate when the purchase month's cache is missing", async () => {
+    repository.loadPersonalBenefits.mockResolvedValue(null);
+    render(tree("user-a", [annual], "2027-03-01"));
+    await act(async () => { await context.ensurePreviewPeriod(febInput.occurredOn); });
+    expect(context.canPreview(febInput)).toBe(false);
+    expect(context.preview(febInput)).toBeNull();
+    expect(context.canPreview(marchInput)).toBe(true);
+  });
+
+  it("restores a legacy cache as a whole-validity cap rather than changing its meaning", async () => {
+    const legacy = { ...annual };
+    Reflect.deleteProperty(legacy, "capPeriod");
+    await writeBenefitsCache("user-a", [legacy], "2027-02-01", "2027-02-03T00:00:00Z");
+    repository.loadPersonalBenefits.mockResolvedValue(null);
+    render(tree("user-a", [annual], "2027-03-01"));
+    await act(async () => { await context.ensurePreviewPeriod(febInput.occurredOn); });
+    expect(context.previewBenefit(febInput)?.capPeriod).toBe("validity");
+    expect(context.previewIsCached(febInput)).toBe(true);
+  });
+
+  it("declines editing estimates from an old ledger without application metadata", async () => {
+    render(tree("user-a", [annual], "2027-03-01"));
+    await act(async () => undefined);
+    const original = { id: "old", operationType: "card_purchase" as const, sourceAccountId: "card-1", destinationAccountId: null,
+      amount: 100, currency: "PYG", occurredOn: marchInput.occurredOn, category: null, note: null, merchant: "Super", items: [] };
+    expect(context.canPreview(marchInput, original)).toBe(false);
+    expect(context.canPreview(marchInput, { ...original, benefitApplication: null })).toBe(true);
+  });
+
+  it("discards an in-flight purchase-month load when the user changes", async () => {
+    let resolveOld!: (value: PersonalBenefit[]) => void;
+    repository.loadPersonalBenefits.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }));
+    const view = render(tree("user-a", [annual], "2027-03-01"));
+    await act(async () => undefined);
+    let request!: Promise<void>;
+    act(() => { request = context.ensurePreviewPeriod(febInput.occurredOn); });
+    view.rerender(tree("user-b", [], "2027-03-01"));
+    await act(async () => { resolveOld([annual]); await request; });
+    expect(context.canPreview(febInput)).toBe(false);
+    expect(await readBenefitsCache("user-a", "2027-02-01")).toBeNull();
+    expect(await readBenefitsCache("user-b", "2027-02-01")).toBeNull();
   });
 
   it("restores only the current user's current-period cache and resets on scope changes", async () => {

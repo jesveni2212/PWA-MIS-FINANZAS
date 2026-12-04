@@ -13,7 +13,7 @@ vi.mock("@/components/finance/personal-finance-provider", () => ({ usePersonalFi
 vi.mock("@/components/benefits/personal-benefits-provider", () => ({ usePersonalBenefits: () => benefits }));
 
 const card: PersonalAccount = { id: "card-1", spaceId: "personal", accountType: "credit_card", institution: "Entidad de prueba", name: "Tarjeta uno", currency: "PYG", currentBalance: 0 };
-const savedBenefit: PersonalBenefit = { id: "benefit-1", accountId: card.id, accountLabel: "Entidad de prueba · Tarjeta uno", merchantName: "Comercio de prueba", merchantAliases: ["Sucursal"], benefitType: "rebate", rateBps: 2000, purchaseCap: 600000, rebateCap: 120000, usedPurchase: 0, usedRebate: 0, currency: "PYG", recurrence: "monthly", weekdays: [2], validFrom: "2026-09-01", validUntil: "2026-09-30", channel: "all", conditions: null, sourceUrl: null, sourceCheckedAt: null, status: "draft" };
+const savedBenefit: PersonalBenefit = { id: "benefit-1", accountId: card.id, accountLabel: "Entidad de prueba · Tarjeta uno", merchantName: "Comercio de prueba", merchantAliases: ["Sucursal"], benefitType: "rebate", rateBps: 2000, purchaseCap: 600000, rebateCap: 120000, usedPurchase: 0, usedRebate: 0, currency: "PYG", recurrence: "monthly", capPeriod: "validity", weekdays: [2], validFrom: "2026-09-01", validUntil: "2026-09-30", channel: "all", conditions: null, sourceUrl: null, sourceCheckedAt: null, status: "draft" };
 
 function fillDraft() {
   fireEvent.change(screen.getByLabelText("Tarjeta de crédito"), { target: { value: card.id } });
@@ -134,7 +134,7 @@ describe("BenefitForm", () => {
 
   it("does not silently convert or save weekly rules", () => {
     render(<BenefitForm initialValue={{ ...savedBenefit, recurrence: "weekly" }} periodStart="2026-09-01" />);
-    expect(screen.getByLabelText("Recurrencia")).toHaveValue("weekly");
+    expect(screen.getByLabelText(/Período del tope/)).toBeDisabled();
     expect(screen.getByText(/semanales.*consultar/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Guardar beneficio" })).toBeDisabled();
     fireEvent.submit(screen.getByRole("button", { name: "Guardar beneficio" }).closest("form")!);
@@ -158,4 +158,25 @@ describe("BenefitForm", () => {
     expect(screen.getByRole("alert")).toBeInTheDocument();
     expect(benefits.updateBenefit).not.toHaveBeenCalled();
   });
+});
+
+
+it("defaults a new cap to monthly and allows a multi-month Wednesday promotion", async () => {
+  render(<BenefitForm periodStart="2027-02-01" />);
+  fillDraft();
+  fireEvent.click(screen.getByLabelText("Martes"));
+  fireEvent.click(screen.getByLabelText("Miércoles"));
+  fireEvent.change(screen.getByLabelText("Hasta"), { target: { value: "31/12/2027" } });
+  expect(screen.getByLabelText(/^Período del tope/)).toHaveValue("monthly");
+  expect(screen.getByText(/Todos los miércoles, del 01\/02\/2027 al 31\/12\/2027/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Guardar beneficio" }));
+  await waitFor(() => expect(benefits.createBenefit).toHaveBeenCalledWith(expect.objectContaining({ capPeriod: "monthly", validUntil: "2027-12-31", weekdays: [3] })));
+});
+
+it.each(["monthly", "validity"] as const)("preserves %s when duplicating through the creation form", async (capPeriod) => {
+  render(<BenefitForm template={{ ...savedBenefit, capPeriod }} periodStart="2027-02-01" />);
+  expect(screen.getByLabelText(/^Período del tope/)).toHaveValue(capPeriod);
+  fireEvent.click(screen.getByRole("button", { name: "Guardar beneficio" }));
+  await waitFor(() => expect(benefits.createBenefit).toHaveBeenCalledWith(expect.objectContaining({ capPeriod })));
+  expect(benefits.updateBenefit).not.toHaveBeenCalled();
 });

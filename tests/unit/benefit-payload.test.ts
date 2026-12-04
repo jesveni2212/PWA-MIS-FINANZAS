@@ -25,10 +25,16 @@ describe("benefit payload", () => {
       id: "benefit-1", accountId: "card-1", accountLabel: "Banco · Visa",
       merchantName: "Supermercado", merchantAliases: ["Super"], benefitType: "rebate",
       rateBps: 2500, purchaseCap: 1000.1, rebateCap: 250.03, usedPurchase: 200, usedRebate: 50,
-      currency: "PYG", recurrence: "monthly", weekdays: [1, 3], validFrom: "2026-09-01", validUntil: "2026-09-30",
+      currency: "PYG", recurrence: "monthly", capPeriod: "validity", weekdays: [1, 3], validFrom: "2026-09-01", validUntil: "2026-09-30",
       channel: "all", conditions: null, sourceUrl: null, sourceCheckedAt: null, status: "active", paymentMethods: [],
     }]);
     expect(parsePersonalBenefitsPayload({ benefits: [] })).toEqual([]);
+  });
+
+  it("reads explicit cap periods and preserves the meaning of old payloads", () => {
+    expect(parsePersonalBenefitsPayload({ benefits: [row] })[0].capPeriod).toBe("validity");
+    expect(parsePersonalBenefitsPayload({ benefits: [{ ...row, cap_period: "monthly" }] })[0].capPeriod).toBe("monthly");
+    expect(() => parsePersonalBenefitsPayload({ benefits: [{ ...row, cap_period: "weekly" }] })).toThrow(PersonalBenefitsLoadError);
   });
 
   it("parses payment methods and rejects unknown ones", () => {
@@ -99,7 +105,7 @@ describe("benefit repositories", () => {
   const draft: PersonalBenefitDraft = {
     accountId: "card-1", accountLabel: "Banco · Visa", merchantName: " Supermercado ",
     merchantAliases: [" ", " Super "], benefitType: "rebate", rateBps: 2500,
-    purchaseCap: 1.005, rebateCap: 0.25, currency: "USD", recurrence: "monthly", weekdays: [1, 3],
+    purchaseCap: 1.005, rebateCap: 0.25, currency: "USD", recurrence: "monthly", capPeriod: "monthly", weekdays: [1, 3],
     validFrom: "2026-09-01", validUntil: "2026-09-30", channel: "all",
     conditions: " ", sourceUrl: " ", sourceCheckedAt: null,
   };
@@ -111,7 +117,7 @@ describe("benefit repositories", () => {
       p_account_id: "card-1", p_merchant_name: "Supermercado", p_aliases: ["Super"], p_weekdays: [1, 3],
       p_valid_from: "2026-09-01", p_valid_until: "2026-09-30", p_rate_bps: 2500, p_purchase_cap: "1.005",
       p_currency: "USD", p_channel: "all", p_conditions: null, p_source_url: null, p_status: "draft",
-      p_payment_methods: null,
+      p_payment_methods: null, p_cap_period: "monthly",
     };
     expect(rpc).toHaveBeenLastCalledWith("create_personal_benefit", args);
     await createPersonalBenefit({ ...draft, merchantAliases: [] });

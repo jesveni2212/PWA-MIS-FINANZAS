@@ -35,7 +35,7 @@ const matchingBenefit: PersonalBenefit = {
   usedPurchase: 300000,
   usedRebate: 60000,
   currency: "PYG",
-  recurrence: "monthly",
+  recurrence: "monthly", capPeriod: "validity",
   weekdays: [2, 3, 4, 5, 6, 0, 1],
   validFrom: "2026-09-01",
   validUntil: "2026-09-30",
@@ -106,7 +106,7 @@ describe("OperationForm", () => {
     expect(status).toHaveTextContent(/215\.000/);
     expect(status).toHaveTextContent(/43\.000/);
     expect(screen.queryByRole("button", { name: /aplicar beneficio/i })).not.toBeInTheDocument();
-    expect(benefitsState.preview).toHaveBeenLastCalledWith({ accountId: "credit-1", merchant: "Biggie", amount: 85000, occurredOn: "2026-09-15", currency: "PYG" });
+    expect(benefitsState.preview).toHaveBeenLastCalledWith({ accountId: "credit-1", merchant: "Biggie", amount: 85000, occurredOn: "2026-09-15", currency: "PYG" }, undefined);
   });
 
   it("labels cached previews and keeps the estimated rebate informational", async () => {

@@ -1,3 +1,4 @@
+import type { PersonalTransaction } from "@/lib/finance/types";
 import type {
   BenefitMatchInput,
   BenefitPreview,
@@ -130,4 +131,45 @@ export function calculateBenefitPreview(
     purchaseRemaining: fromMinorUnits(purchaseRemaining - eligiblePurchase),
     rebateRemaining: fromMinorUnits(rebateRemaining - estimatedRebate),
   };
+}
+
+export function sumBenefitAmounts(left: number, right: number): number {
+  return fromMinorUnits(toMinorUnits(left) + toMinorUnits(right));
+}
+
+export function remainingBenefitAmount(cap: number, used: number): number {
+  return Math.max(0, sumBenefitAmounts(cap, -used));
+}
+
+export function benefitMonthStart(date: string): string {
+  return date.slice(0, 7) + "-01";
+}
+
+function consumesSameCap(benefit: PersonalBenefit, date: string, purchaseDate: string): boolean {
+  return date >= benefit.validFrom && date <= benefit.validUntil
+    && (benefit.capPeriod === "validity" || benefitMonthStart(date) === benefitMonthStart(purchaseDate));
+}
+
+export function projectBenefitUsage(
+  benefits: PersonalBenefit[], pendingPurchases: BenefitMatchInput[], input: BenefitMatchInput,
+  original?: PersonalTransaction,
+  rulesForPending?: (pending: BenefitMatchInput) => PersonalBenefit[],
+): PersonalBenefit | null {
+  const match = findMatchingBenefit(benefits, input);
+  if (!match) return null;
+  const application = original?.benefitApplication;
+  const startingUsage = original && application?.benefitId === match.id && original.currency === match.currency
+    && consumesSameCap(match, original.occurredOn, input.occurredOn)
+    ? { ...match,
+        usedPurchase: remainingBenefitAmount(match.usedPurchase, application.eligiblePurchase),
+        usedRebate: remainingBenefitAmount(match.usedRebate, application.estimatedRebate) }
+    : match;
+  return pendingPurchases.reduce((projected, pending) => {
+    if (!consumesSameCap(match, pending.occurredOn, input.occurredOn)
+      || findMatchingBenefit(rulesForPending?.(pending) ?? benefits, pending)?.id !== match.id) return projected;
+    const preview = calculateBenefitPreview(projected, pending);
+    return { ...projected,
+      usedPurchase: sumBenefitAmounts(projected.usedPurchase, preview.eligiblePurchase),
+      usedRebate: sumBenefitAmounts(projected.usedRebate, preview.estimatedRebate) };
+  }, startingUsage);
 }

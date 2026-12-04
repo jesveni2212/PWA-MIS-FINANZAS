@@ -1,6 +1,7 @@
 export type BenefitStatus = "draft" | "active" | "expired" | "disabled";
 export type BenefitType = "rebate";
 export type BenefitRecurrence = "monthly" | "weekly";
+export type BenefitCapPeriod = "monthly" | "validity";
 export type BenefitChannel = "all" | "physical" | "app" | "web";
 export type BenefitPaymentMethod = "physical_card" | "wallet" | "qr" | "app" | "payment_link";
 
@@ -26,6 +27,7 @@ export type PersonalBenefit = {
   usedRebate: number;
   currency: string;
   recurrence: BenefitRecurrence;
+  capPeriod: BenefitCapPeriod;
   weekdays: number[];
   validFrom: string;
   validUntil: string;

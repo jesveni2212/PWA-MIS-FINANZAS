@@ -21,16 +21,40 @@ type AccountCardProps = {
   paymentAccount?: PersonalAccount | null;
   actionMessage?: string;
   onEdit?: () => void;
-  onDelete?: () => void | Promise<void>;
+  onPrepareDelete?: () => Promise<number>;
+  onDelete?: (expectedBenefits?: number) => void | number | null | Promise<void | number | null>;
   onCreateReminder?: () => void | Promise<void>;
 };
 
 const buttonClass = "rounded-lg border border-border px-3 py-1.5 text-sm font-semibold hover:border-signal";
 
 export function AccountCard({
-  account, hidden, cycle, today, statementRevision, reminderLocked, paymentAccount, actionMessage, onEdit, onDelete, onCreateReminder,
+  account, hidden, cycle, today, statementRevision, reminderLocked, paymentAccount, actionMessage, onEdit, onPrepareDelete, onDelete, onCreateReminder,
 }: AccountCardProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [benefitCount, setBenefitCount] = useState<number>();
+  const [countChanged, setCountChanged] = useState(false);
+  async function prepareDelete() {
+    setDeleteBusy(true);
+    setCountChanged(false);
+    try {
+      setBenefitCount(await onPrepareDelete?.());
+      setConfirmingDelete(true);
+    } catch { /* The parent displays the server error. */ }
+    finally { setDeleteBusy(false); }
+  }
+  async function confirmDelete() {
+    setDeleteBusy(true);
+    try {
+      const count = await onDelete?.(benefitCount);
+      if (typeof count === "number") {
+        setBenefitCount(count);
+        setCountChanged(true);
+      } else setConfirmingDelete(false);
+    } catch { /* Keep the confirmation open so the user can retry. */ }
+    finally { setDeleteBusy(false); }
+  }
   const [connection, setConnection] = useState({ online: true, revision: 0 });
   const [statement, setStatement] = useState<{ key: string; amount: string | null } | null>(null);
   const { id } = account;
@@ -103,11 +127,12 @@ export function AccountCard({
         {cycle && onCreateReminder ? <button className={`${buttonClass} disabled:opacity-60`} disabled={reminderLocked} onClick={() => void onCreateReminder()} type="button">Recordarme el pago</button> : null}
       </> : null}
       {onEdit ? <button className={buttonClass} onClick={onEdit} type="button">Editar</button> : null}
-      {onDelete && !confirmingDelete ? <button className={`${buttonClass} text-danger`} onClick={() => setConfirmingDelete(true)} type="button">Eliminar</button> : null}
+      {onDelete && !confirmingDelete ? <button className={`${buttonClass} text-danger`} disabled={deleteBusy} onClick={() => void prepareDelete()} type="button">Eliminar</button> : null}
       {onDelete && confirmingDelete ? <>
         <p className="w-full text-sm text-danger" role="status">Esta eliminación no se puede deshacer. Los movimientos pendientes de sincronizar en otros dispositivos pueden quedar sin cuenta.</p>
-        <button className={`${buttonClass} bg-danger/15 text-danger`} onClick={() => { setConfirmingDelete(false); void onDelete(); }} type="button">Confirmar eliminación</button>
-        <button className={buttonClass} onClick={() => setConfirmingDelete(false)} type="button">Cancelar</button>
+        {countChanged || (benefitCount !== undefined && benefitCount > 0) ? <p className="w-full text-sm text-danger" role="status">{countChanged ? "La cantidad cambió. Revisá y confirmá de nuevo." : ""}{countChanged && benefitCount ? " " : ""}{benefitCount === 1 ? "Se eliminará 1 beneficio de esta tarjeta (aunque esté en borrador, vencido o desactivado)." : benefitCount ? `Se eliminarán ${benefitCount} beneficios de esta tarjeta, incluidos borradores, vencidos y desactivados.` : ""}</p> : null}
+        <button className={`${buttonClass} bg-danger/15 text-danger`} disabled={deleteBusy} onClick={() => void confirmDelete()} type="button">Confirmar eliminación</button>
+        <button className={buttonClass} disabled={deleteBusy} onClick={() => setConfirmingDelete(false)} type="button">Cancelar</button>
       </> : null}
     </div>
   </article>;

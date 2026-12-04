@@ -188,6 +188,13 @@ begin
     raise exception 'A card with benefits was deleted';
   exception when foreign_key_violation then null;
   end;
+  if public.delete_personal_credit_card(v_card, 1) is not null then
+    raise exception 'Expected count did not confirm deletion';
+  end if;
+  if exists (select 1 from public.accounts where id = v_card)
+      or exists (select 1 from public.personal_benefits where account_id = v_card) then
+    raise exception 'Confirmed deletion did not remove the card and its benefit after voiding';
+  end if;
 end;
 $$;
 

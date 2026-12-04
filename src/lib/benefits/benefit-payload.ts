@@ -60,6 +60,7 @@ function parseBenefit(value: unknown): PersonalBenefit {
   if (row.benefit_type !== "rebate"
     || (row.status !== "draft" && row.status !== "active" && row.status !== "expired" && row.status !== "disabled")
     || (row.recurrence !== "monthly" && row.recurrence !== "weekly")
+    || (row.cap_period !== undefined && row.cap_period !== "monthly" && row.cap_period !== "validity")
     || (row.channel !== "all" && row.channel !== "physical" && row.channel !== "app" && row.channel !== "web")
     || (row.currency !== "PYG" && row.currency !== "USD")) throw new PersonalBenefitsLoadError();
 
@@ -80,7 +81,7 @@ function parseBenefit(value: unknown): PersonalBenefit {
   return {
     id: text(row.id), accountId: text(row.account_id), accountLabel: text(row.account_label),
     merchantName: text(row.merchant_name), merchantAliases: row.merchant_aliases.map(text),
-    benefitType: row.benefit_type, rateBps, purchaseCap, rebateCap,
+    benefitType: row.benefit_type, rateBps, purchaseCap, rebateCap, capPeriod: row.cap_period ?? "validity",
     usedPurchase: numberValue(row.used_purchase), usedRebate: numberValue(row.used_rebate),
     currency: row.currency, recurrence: row.recurrence, weekdays: [...row.weekdays], validFrom, validUntil,
     channel: row.channel, conditions: nullableText(row.conditions), sourceUrl: nullableText(row.source_url),

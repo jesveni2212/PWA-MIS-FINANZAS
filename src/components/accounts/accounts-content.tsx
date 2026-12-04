@@ -49,11 +49,34 @@ export function AccountsContent() {
   const creditCards = accounts.filter((account) => account.accountType === "credit_card");
   const setMessage = (id: string, message: string) => setMessages((current) => ({ ...current, [id]: message }));
 
-  async function deleteAccount(account: PersonalAccount) {
+  async function deleteCard(account: PersonalAccount, expectedBenefits: number | null): Promise<number | null> {
+    let message = "No pudimos comprobar o eliminar la tarjeta. Intentá de nuevo.";
+    try {
+      const { data, error } = await createClient().rpc("delete_personal_credit_card", {
+        p_account_id: account.id, p_expected_benefits: expectedBenefits,
+      });
+      if (error?.code === "23503") message = "No se puede eliminar: tiene movimientos. Primero anulalos.";
+      if (error || (data !== null && (typeof data !== "number" || !Number.isSafeInteger(data) || data < 0))) {
+        throw new Error("Invalid card deletion response");
+      }
+      return data as number | null;
+    } catch {
+      setMessage(account.id, message);
+      throw new Error("Card deletion failed");
+    }
+  }
+
+  async function deleteAccount(account: PersonalAccount, expectedBenefits?: number): Promise<number | null | void> {
+    if (account.accountType === "credit_card") {
+      const count = await deleteCard(account, expectedBenefits ?? null);
+      if (count !== null) return count;
+      await reloadAccounts();
+      return null;
+    }
     const { error: deleteError } = await createClient().from("accounts").delete().eq("id", account.id);
     if (deleteError) {
       setMessage(account.id, deleteError.code === "23503"
-        ? "No se puede eliminar: tiene movimientos o beneficios asociados."
+        ? "No se puede eliminar: tiene movimientos. Primero anulalos."
         : "No pudimos eliminar la cuenta. Intentá de nuevo.");
       return;
     }
@@ -104,7 +127,13 @@ export function AccountsContent() {
         cycle={calculateCardCycle(account, today)}
         hidden={balancesHidden}
         onCreateReminder={() => createPaymentReminder(account)}
-        onDelete={() => deleteAccount(account)}
+        onDelete={(expectedBenefits) => deleteAccount(account, expectedBenefits)}
+        onPrepareDelete={account.accountType === "credit_card" ? async () => {
+          setMessage(account.id, "");
+          const count = await deleteCard(account, null);
+          if (count === null) throw new Error("Expected a benefit count");
+          return count;
+        } : undefined}
         onEdit={() => setEditingId(account.id)}
         paymentAccount={accounts.find((candidate) => candidate.id === account.paymentAccountId) ?? null}
         reminderLocked={lockedReminders.has(account.id)}

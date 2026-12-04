@@ -16,7 +16,7 @@ vi.mock("@/components/finance/personal-finance-provider", () => ({ usePersonalFi
 vi.mock("@/components/benefits/personal-benefits-provider", () => ({ usePersonalBenefits: () => store }));
 
 const card: PersonalAccount = { id: "card-1", spaceId: "personal", accountType: "credit_card", institution: "Entidad de prueba", name: "Tarjeta uno", currency: "PYG", currentBalance: 0 };
-const benefit: PersonalBenefit = { id: "benefit-1", accountId: card.id, accountLabel: "Entidad de prueba · Tarjeta uno", merchantName: "Comercio de prueba", merchantAliases: [], benefitType: "rebate", rateBps: 2000, purchaseCap: 600000, rebateCap: 120000, usedPurchase: 300000, usedRebate: 30000, currency: "PYG", recurrence: "monthly", weekdays: [2], validFrom: "2026-09-01", validUntil: "2026-09-30", channel: "physical", conditions: "Presentar la tarjeta.", sourceUrl: "https://fuente.example/promo", sourceCheckedAt: null, status: "active" };
+const benefit: PersonalBenefit = { id: "benefit-1", accountId: card.id, accountLabel: "Entidad de prueba · Tarjeta uno", merchantName: "Comercio de prueba", merchantAliases: [], benefitType: "rebate", rateBps: 2000, purchaseCap: 600000, rebateCap: 120000, usedPurchase: 300000, usedRebate: 30000, currency: "PYG", recurrence: "monthly", capPeriod: "validity", weekdays: [2], validFrom: "2026-09-01", validUntil: "2026-09-30", channel: "physical", conditions: "Presentar la tarjeta.", sourceUrl: "https://fuente.example/promo", sourceCheckedAt: null, status: "active" };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -36,7 +36,7 @@ describe("BenefitsContent", () => {
     const article = screen.getByRole("article", { name: `${benefit.merchantName} · ${benefit.accountLabel}` });
     expect(within(article).getByText("Presentar la tarjeta.")).toBeInTheDocument();
     expect(within(article).getByText("Activo")).toBeInTheDocument();
-    expect(article.querySelector('time[datetime="2026-09-30"]')).not.toBeNull();
+    expect(article).toHaveTextContent(/del 01\/09\/2026 al 30\/09\/2026/);
     const source = within(article).getByRole("link", { name: "Ver fuente de la promoción" });
     expect(source).toHaveAttribute("href", benefit.sourceUrl);
     expect(source).toHaveAttribute("rel", "noopener noreferrer");
@@ -155,7 +155,7 @@ describe("BenefitsContent", () => {
   it("keeps weekly rules visible but disables edit and duplicate", () => {
     store.benefits = [{ ...benefit, recurrence: "weekly" }];
     render(<BenefitsContent periodStart="2026-09-01" />);
-    expect(screen.getByText(/Semanal/)).toBeInTheDocument();
+    expect(screen.getByText(/beneficios semanales/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Editar" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Duplicar" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Desactivar" })).toBeEnabled();

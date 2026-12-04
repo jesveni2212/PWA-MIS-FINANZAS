@@ -20,7 +20,7 @@ const benefit: PersonalBenefit = {
   usedPurchase: 300000,
   usedRebate: 60000,
   currency: "PYG",
-  recurrence: "monthly",
+  recurrence: "monthly", capPeriod: "validity",
   weekdays: [2],
   validFrom: "2026-09-01",
   validUntil: "2026-09-30",

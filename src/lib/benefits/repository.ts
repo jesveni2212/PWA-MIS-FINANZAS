@@ -10,7 +10,8 @@ function nullableText(value: string | null): string | null {
 
 function draftArguments(draft: PersonalBenefitDraft) {
   // The create/update RPCs support monthly rules only.
-  if (draft.recurrence !== "monthly"
+  if ((draft.capPeriod !== "monthly" && draft.capPeriod !== "validity")
+    || draft.recurrence !== "monthly"
     || !Number.isSafeInteger(draft.rateBps) || draft.rateBps < 1 || draft.rateBps > 10_000
     || !Number.isFinite(draft.purchaseCap) || draft.purchaseCap <= 0 || draft.purchaseCap > 999_999_999_999.99) {
     throw new Error(personalBenefitSaveError);
@@ -33,6 +34,7 @@ function draftArguments(draft: PersonalBenefitDraft) {
     p_source_url: nullableText(draft.sourceUrl),
     p_status: draft.status ?? "draft",
     p_payment_methods: draft.paymentMethods ?? null,
+    p_cap_period: draft.capPeriod,
   };
 }
 

@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { PersonalBenefitsLoadError, personalBenefitsLoadError } from "@/lib/benefits/benefit-payload";
-import { calculateBenefitPreview, findMatchingBenefit } from "@/lib/benefits/matching";
+import { benefitMonthStart, calculateBenefitPreview, findMatchingBenefit, projectBenefitUsage } from "@/lib/benefits/matching";
 import { createPersonalBenefit, disablePersonalBenefit, duplicatePersonalBenefit, loadPersonalBenefits, personalBenefitSaveError, updatePersonalBenefit } from "@/lib/benefits/repository";
 import type { BenefitMatchInput, BenefitPreview, PersonalBenefit, PersonalBenefitDraft } from "@/lib/benefits/types";
 import { useOptionalPersonalFinance } from "@/components/finance/personal-finance-provider";
@@ -21,8 +21,11 @@ export type PersonalBenefitsContextValue = {
   updateBenefit: (id: string, draft: PersonalBenefitDraft) => Promise<void>;
   duplicateBenefit: (id: string, validFrom: string, validUntil: string) => Promise<void>;
   disableBenefit: (id: string) => Promise<void>;
-  previewBenefit: (input: BenefitMatchInput) => PersonalBenefit | null;
-  preview: (input: BenefitMatchInput) => BenefitPreview | null;
+  ensurePreviewPeriod: (occurredOn: string) => Promise<void>;
+  canPreview: (input: BenefitMatchInput, original?: PersonalTransaction) => boolean;
+  previewIsCached: (input: BenefitMatchInput) => boolean;
+  previewBenefit: (input: BenefitMatchInput, original?: PersonalTransaction) => PersonalBenefit | null;
+  preview: (input: BenefitMatchInput, original?: PersonalTransaction) => BenefitPreview | null;
 };
 
 export type PersonalBenefitsProviderProps = {
@@ -67,25 +70,6 @@ function pendingCardPurchaseInputs(transactions: PersonalTransaction[]): Benefit
     }));
 }
 
-function projectPendingPurchases(
-  benefits: PersonalBenefit[],
-  pendingPurchases: BenefitMatchInput[],
-  input: BenefitMatchInput,
-): PersonalBenefit | null {
-  const match = findMatchingBenefit(benefits, input);
-  if (!match) return null;
-
-  return pendingPurchases.reduce((projected, pendingInput) => {
-    if (findMatchingBenefit([match], pendingInput)?.id !== match.id) return projected;
-    const pendingPreview = calculateBenefitPreview(projected, pendingInput);
-    return {
-      ...projected,
-      usedPurchase: projected.usedPurchase + pendingPreview.eligiblePurchase,
-      usedRebate: projected.usedRebate + pendingPreview.estimatedRebate,
-    };
-  }, match);
-}
-
 export function PersonalBenefitsProvider({ periodStart, ...props }: PersonalBenefitsProviderProps) {
   return <PersonalBenefitsProviderForUser key={`${props.userId}:${periodStart ?? "current"}`} {...props} periodStart={periodStart} />;
 }
@@ -99,6 +83,9 @@ function PersonalBenefitsProviderForUser({ userId, initialBenefits, initialError
     error: initialError ? personalBenefitsLoadError : null,
     isLoading: false,
   }));
+  const [previewSnapshots, setPreviewSnapshots] = useState<Record<string, { benefits: PersonalBenefit[]; cached: boolean } | null>>({});
+  const previewEpochRef = useRef(0);
+  const previewRequestsRef = useRef(new Map<string, Promise<void>>());
   const mountedRef = useRef(false);
   const generationRef = useRef(0);
   const hasSnapshotRef = useRef(initialBenefits !== null);
@@ -133,6 +120,9 @@ function PersonalBenefitsProviderForUser({ userId, initialBenefits, initialError
   const refresh = useCallback(async () => {
     if (!mountedRef.current) return;
     const generation = ++generationRef.current;
+    previewEpochRef.current += 1;
+    previewRequestsRef.current.clear();
+    setPreviewSnapshots({});
     const snapshotPeriod = periodStart ?? currentPeriodStart();
     const periodChanged = activePeriodRef.current !== snapshotPeriod;
     activePeriodRef.current = snapshotPeriod;
@@ -215,6 +205,7 @@ function PersonalBenefitsProviderForUser({ userId, initialBenefits, initialError
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       mountedRef.current = false;
+      previewEpochRef.current += 1;
       generationRef.current += 1;
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
@@ -232,17 +223,79 @@ function PersonalBenefitsProviderForUser({ userId, initialBenefits, initialError
     () => pendingCardPurchaseInputs(personalFinance?.ledger.transactions ?? []),
     [personalFinance?.ledger.transactions],
   );
-  const previewBenefit = useCallback((input: BenefitMatchInput) => {
-    return projectPendingPurchases(state.benefits, pendingPurchases, input);
-  }, [pendingPurchases, state.benefits]);
-  const preview = useCallback((input: BenefitMatchInput) => {
-    const match = previewBenefit(input);
+  // Each snapshot is owned by this user and this calendar month. Never use the
+  // listing's current month to estimate a purchase made in a different month.
+  const ensurePreviewPeriod = useCallback(async (occurredOn: string) => {
+    const month = benefitMonthStart(occurredOn);
+    if (month === activePeriodRef.current || month in previewSnapshots) return;
+    const pending = previewRequestsRef.current.get(month);
+    if (pending) return pending;
+    const epoch = previewEpochRef.current;
+    const request = (async () => {
+      let snapshot: { benefits: PersonalBenefit[]; cached: boolean } | null = null;
+      try {
+        const benefits = await loadPersonalBenefits(month);
+        if (benefits !== null) snapshot = { benefits, cached: false };
+      } catch { /* A month-specific cache is the only valid fallback. */ }
+      if (!snapshot) {
+        try {
+          const cache = await readBenefitsCache(userId, month);
+          if (cache) snapshot = { benefits: cache.benefits, cached: true };
+        } catch { /* The movement can still be saved without an estimate. */ }
+      }
+      if (!mountedRef.current || epoch !== previewEpochRef.current) return;
+      setPreviewSnapshots((previous) => ({ ...previous, [month]: snapshot }));
+      if (snapshot && !snapshot.cached) {
+        const benefits = snapshot.benefits;
+        const updatedAt = new Date().toISOString();
+        const write = cacheWriteQueueRef.current.then(async () => {
+          if (!mountedRef.current || epoch !== previewEpochRef.current) return;
+          await writeBenefitsCache(userId, benefits, month, updatedAt);
+        }).catch(() => undefined);
+        cacheWriteQueueRef.current = write;
+        await write;
+      }
+    })();
+    previewRequestsRef.current.set(month, request);
+    return request;
+  }, [previewSnapshots, userId]);
+
+  useEffect(() => {
+    for (const pending of pendingPurchases) void ensurePreviewPeriod(pending.occurredOn);
+  }, [ensurePreviewPeriod, pendingPurchases]);
+
+  const purchaseSnapshot = useCallback((input: BenefitMatchInput) => {
+    const month = benefitMonthStart(input.occurredOn);
+    return month === activePeriodRef.current
+      ? hasSnapshotRef.current && !state.isLoading ? { benefits: state.benefits, cached: state.freshness !== "server" } : null
+      : previewSnapshots[month] ?? null;
+  }, [previewSnapshots, state]);
+  const canPreview = useCallback((input: BenefitMatchInput, original?: PersonalTransaction) => {
+    const snapshot = purchaseSnapshot(input);
+    if (!snapshot || (original && original.benefitApplication === undefined)) return false;
+    const match = findMatchingBenefit(snapshot.benefits, input);
+    // Whole-validity caps also need the rules in each pending purchase's month:
+    // that month may have another overlapping promotion and therefore no match.
+    return !match || match.capPeriod !== "validity" || pendingPurchases.every((pending) =>
+      !findMatchingBenefit([match], pending) || Boolean(purchaseSnapshot(pending)));
+  }, [pendingPurchases, purchaseSnapshot]);
+  const previewIsCached = useCallback((input: BenefitMatchInput) =>
+    !online() || Boolean(purchaseSnapshot(input)?.cached), [purchaseSnapshot]);
+  const previewBenefit = useCallback((input: BenefitMatchInput, original?: PersonalTransaction) => {
+    if (!canPreview(input, original)) return null;
+    return projectBenefitUsage(purchaseSnapshot(input)!.benefits, pendingPurchases, input, original,
+      (pending) => purchaseSnapshot(pending)?.benefits ?? []);
+  }, [canPreview, pendingPurchases, purchaseSnapshot]);
+  const preview = useCallback((input: BenefitMatchInput, original?: PersonalTransaction) => {
+    const match = previewBenefit(input, original);
     return match ? calculateBenefitPreview(match, input) : null;
   }, [previewBenefit]);
 
   const value = useMemo<PersonalBenefitsContextValue>(() => ({
-    ...state, refresh, createBenefit, updateBenefit, duplicateBenefit, disableBenefit, previewBenefit, preview,
-  }), [state, refresh, createBenefit, updateBenefit, duplicateBenefit, disableBenefit, previewBenefit, preview]);
+    ...state, refresh, createBenefit, updateBenefit, duplicateBenefit, disableBenefit,
+    ensurePreviewPeriod, canPreview, previewIsCached, previewBenefit, preview,
+  }), [state, refresh, createBenefit, updateBenefit, duplicateBenefit, disableBenefit,
+    ensurePreviewPeriod, canPreview, previewIsCached, previewBenefit, preview]);
 
   return <PersonalBenefitsContext.Provider value={value}>{children}</PersonalBenefitsContext.Provider>;
 }

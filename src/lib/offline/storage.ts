@@ -265,7 +265,7 @@ export async function readBenefitsCache(userId: string, periodStart: string): Pr
   try {
     const record = await requireAdapter().readBenefits(userId, periodStart);
     return record?.userId === userId && record.periodStart === periodStart
-      ? { benefits: record.benefits, periodStart: record.periodStart, updatedAt: record.updatedAt }
+      ? { benefits: record.benefits.map((benefit) => ({ ...benefit, capPeriod: benefit.capPeriod ?? "validity" })), periodStart: record.periodStart, updatedAt: record.updatedAt }
       : null;
   } catch (error) {
     throw unavailable(error);

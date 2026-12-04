@@ -8,8 +8,9 @@ import { usePersonalBenefits } from "@/components/benefits/personal-benefits-pro
 import { usePersonalFinance } from "@/components/finance/personal-finance-provider";
 import { MoneyInput } from "@/components/ui/money-input";
 import { MoneyValue } from "@/components/ui/money-value";
+import { benefitValiditySummary } from "@/lib/benefits/validity-summary";
 import { calculateRebateCap } from "@/lib/benefits/matching";
-import { benefitPaymentMethods, type BenefitChannel, type BenefitPaymentMethod, type BenefitRecurrence, BenefitStatus, PersonalBenefit, PersonalBenefitDraft } from "@/lib/benefits/types";
+import { benefitPaymentMethods, type BenefitChannel, type BenefitPaymentMethod, type BenefitCapPeriod, BenefitStatus, PersonalBenefit, PersonalBenefitDraft } from "@/lib/benefits/types";
 
 type BenefitFormProps = { initialValue?: PersonalBenefit; /** Existing benefit whose fields prefill a new one (duplicate). */ template?: PersonalBenefit; periodStart: string; onSaved?: (draft: PersonalBenefitDraft) => void; onCancel?: () => void };
 
@@ -49,7 +50,8 @@ export function BenefitForm({ initialValue, template, periodStart, onSaved, onCa
   const [merchant, setMerchant] = useState(seed?.merchantName ?? "");
   const [aliases, setAliases] = useState(seed?.merchantAliases.join(", ") ?? "");
   const [weekdays, setWeekdays] = useState(seed?.weekdays ?? []);
-  const [recurrence, setRecurrence] = useState<BenefitRecurrence>(seed?.recurrence ?? "monthly");
+  const recurrence = seed?.recurrence ?? "monthly";
+  const [capPeriod, setCapPeriod] = useState<BenefitCapPeriod>(seed?.capPeriod ?? "monthly");
   const [validFrom, setValidFrom] = useState(initialValue?.validFrom ?? periodStart);
   const [validUntil, setValidUntil] = useState(initialValue?.validUntil ?? endOfMonth(periodStart));
   const [ratePercent, setRatePercent] = useState(seed ? String(seed.rateBps / 100) : "");
@@ -107,7 +109,7 @@ export function BenefitForm({ initialValue, template, periodStart, onSaved, onCa
     const draft: PersonalBenefitDraft = {
       accountId: card.id, accountLabel: `${card.institution} · ${card.name}`,
       merchantName: merchant.trim(), merchantAliases: aliases.split(",").map((alias) => alias.trim()).filter(Boolean),
-      benefitType: "rebate", rateBps, purchaseCap: numericCap, rebateCap, currency, recurrence,
+      benefitType: "rebate", rateBps, purchaseCap: numericCap, rebateCap, currency, recurrence, capPeriod,
       weekdays: [...weekdays].sort((a, b) => a - b), validFrom, validUntil, channel,
       conditions: conditions.trim() || null, sourceUrl: sourceUrl.trim() || null,
       sourceCheckedAt: initialValue?.sourceCheckedAt ?? null, status, paymentMethods,
@@ -133,7 +135,7 @@ export function BenefitForm({ initialValue, template, periodStart, onSaved, onCa
       </div>
       <fieldset className="grid gap-3"><legend className="mb-3 text-sm font-semibold">Días de la promoción</legend><div className="flex flex-wrap gap-2">{weekdaysLabels.map((label, day) => <label className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-sm has-[:checked]:border-signal has-[:checked]:bg-brand-soft" key={day}><input checked={weekdays.includes(day)} onChange={(event) => setWeekdays((current) => event.target.checked ? [...current, day] : current.filter((value) => value !== day))} type="checkbox" />{label}</label>)}</div></fieldset>
       <div className="grid gap-4 sm:grid-cols-2">
-        <label className={labelClass}>Recurrencia<select aria-describedby="benefit-recurrence-help" className={inputClass} onChange={(event) => setRecurrence(event.target.value as BenefitRecurrence)} value={recurrence}><option value="monthly">Mensual</option><option disabled value="weekly">Semanal (no disponible para guardar)</option></select></label>
+        <label className={labelClass}>Período del tope<select aria-describedby={`${id}-cap-help`} className={inputClass} onChange={(event) => setCapPeriod(event.target.value as BenefitCapPeriod)} value={capPeriod}><option value="monthly">Por mes</option><option value="validity">Por toda la vigencia</option></select><span className="text-xs font-normal text-muted" id={`${id}-cap-help`}>{capPeriod === "monthly" ? "El disponible se renueva al comenzar cada mes calendario." : "Todas las compras de la vigencia comparten el mismo tope."}</span></label>
         <label className={labelClass}>Estado<select className={inputClass} onChange={(event) => setStatus(event.target.value as BenefitStatus)} value={status}><option value="draft">Borrador</option><option value="active">Activo</option><option value="expired">Vencido</option><option value="disabled">Desactivado</option></select></label>
         <div className={labelClass}><label htmlFor={`${id}-from`}>Desde</label><DateInput className={inputClass} id={`${id}-from`} onChange={setValidFrom} required value={validFrom} /></div>
         <div className={labelClass}><label htmlFor={`${id}-until`}>Hasta</label><DateInput className={inputClass} id={`${id}-until`} min={validFrom} onChange={setValidUntil} required value={validUntil} /></div>
@@ -142,12 +144,13 @@ export function BenefitForm({ initialValue, template, periodStart, onSaved, onCa
         <label className={labelClass}>Moneda<select className={inputClass} onChange={(event) => selectCurrency(event.target.value)} value={currency}><option value="PYG">Guaraníes (PYG)</option><option value="USD">Dólares (USD)</option></select></label>
         <label className={labelClass}>Canal<select className={inputClass} onChange={(event) => setChannel(event.target.value as BenefitChannel)} value={channel}><option value="all">Todos</option><option value="physical">Presencial</option><option value="app">Aplicación</option><option value="web">Web</option></select></label>
       </div>
+      <p className="rounded-xl border border-border p-4 text-sm text-muted" role="status">{benefitValiditySummary(weekdays, validFrom, validUntil)}. Los días elegidos se repiten durante todo el rango, aunque abarque varios meses.</p>
       <fieldset className="grid gap-3"><legend className="mb-3 text-sm font-semibold">Medios de pago aceptados (referencia; no limitan el cálculo del reintegro)</legend><div className="grid gap-2 sm:grid-cols-2">{benefitPaymentMethods.map((method) => <label className="flex items-start gap-2 rounded-xl border border-border px-3 py-2 text-sm has-[:checked]:border-signal has-[:checked]:bg-brand-soft" key={method.value}><input checked={paymentMethods.includes(method.value)} className="mt-1" onChange={(event) => setPaymentMethods((current) => event.target.checked ? [...current, method.value] : current.filter((value) => value !== method.value))} type="checkbox" /><span>{method.label}{method.hint ? <span className="block text-xs text-muted">{method.hint}</span> : null}</span></label>)}</div></fieldset>
       <div className="rounded-xl border border-signal/30 bg-brand-soft p-4"><p className="text-sm text-muted">Tope de reintegro = tope de compras × porcentaje</p><output aria-label="Tope de reintegro calculado" className="mt-2 block text-2xl font-semibold text-signal"><MoneyValue amount={rebateCap} currency={currency} /></output></div>
       <label className={labelClass}>Condiciones<textarea className={inputClass} onChange={(event) => setConditions(event.target.value)} rows={3} value={conditions} /></label>
       <label className={labelClass}>URL de la fuente (opcional)<input className={inputClass} onChange={(event) => setSourceUrl(event.target.value)} type="url" value={sourceUrl} /></label>
     </fieldset>
-    <p className="text-sm text-muted" id="benefit-recurrence-help">{weekly ? "Los beneficios semanales se pueden consultar, pero todavía no editar ni duplicar." : "En esta versión podés guardar promociones mensuales. Los días elegidos determinan cuándo aplican."}</p>
+    <p className="text-sm text-muted" id="benefit-recurrence-help">{weekly ? "Los beneficios semanales se pueden consultar, pero todavía no editar ni duplicar." : "La vigencia indica desde y hasta cuándo aplica la promoción. El período del tope indica cuándo se renueva el disponible."}</p>
     {message ? <p className={message === "Beneficio guardado." ? "text-signal" : "text-danger"} role={message === "Beneficio guardado." ? "status" : "alert"}>{message}</p> : null}
     <div className="flex flex-wrap gap-3"><button className="rounded-xl bg-brand px-5 py-3 font-semibold text-brand-foreground disabled:cursor-not-allowed disabled:opacity-60" disabled={saving || !card || cardsUnavailable || weekly} type="submit">{saving ? "Guardando…" : "Guardar beneficio"}</button>{onCancel ? <button className="rounded-xl border border-border px-5 py-3 font-semibold" disabled={saving} onClick={onCancel} type="button">Cancelar</button> : null}</div>
   </form>;

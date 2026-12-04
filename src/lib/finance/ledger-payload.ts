@@ -71,6 +71,17 @@ function parsePurchaseItem(value: unknown): PurchaseItem {
   };
 }
 
+function parseBenefitApplication(value: unknown): PersonalTransaction["benefitApplication"] {
+  if (value === null || value === undefined) return value;
+  if (!isRecord(value)) throw new Error(personalLedgerLoadError);
+  return {
+    benefitId: nullableText(value.benefit_id),
+    originalBenefitId: requiredText(value.original_benefit_id),
+    eligiblePurchase: numberValue(value.eligible_purchase),
+    estimatedRebate: numberValue(value.estimated_rebate),
+  };
+}
+
 export function parsePersonalLedgerPayload(payload: unknown): PersonalLedger {
   try {
     if (!isRecord(payload) || !Array.isArray(payload.accounts) || !Array.isArray(payload.transactions)) {
@@ -119,6 +130,7 @@ export function parsePersonalLedgerPayload(payload: unknown): PersonalLedger {
         note: nullableText(value.note),
         merchant: nullableText(value.merchant),
         items: items.map(parsePurchaseItem),
+        ...(value.benefit_application === undefined ? {} : { benefitApplication: parseBenefitApplication(value.benefit_application) }),
       };
     });
 

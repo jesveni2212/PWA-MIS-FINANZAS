@@ -45,6 +45,8 @@ export type PersonalTransaction = {
   note: string | null;
   merchant: string | null;
   items: PurchaseItem[];
+  /** Undefined is a legacy snapshot; null explicitly means no application. */
+  benefitApplication?: { benefitId: string | null; originalBenefitId: string; eligiblePurchase: number; estimatedRebate: number } | null;
   syncStatus?: "synced" | "pending" | "review";
   canDiscardLocally?: boolean;
   clientOperationId?: string;

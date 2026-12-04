@@ -60,10 +60,11 @@ select set_config('request.jwt.claim.role', 'authenticated', true);
 select set_config('request.jwt.claim.sub', '4c6f784a-12d6-4ee0-a745-8a17f44149d2', true);
 
 create temp table updated_profile as
-update public.profiles
-set display_name = 'Updated Profile Owner'
-where id = '4c6f784a-12d6-4ee0-a745-8a17f44149d2'::uuid
-returning display_name;
+with updated as (
+  update public.profiles set display_name = 'Updated Profile Owner'
+  where id = '4c6f784a-12d6-4ee0-a745-8a17f44149d2'::uuid
+  returning display_name
+) select display_name from updated;
 
 select is(
   (select display_name from updated_profile),

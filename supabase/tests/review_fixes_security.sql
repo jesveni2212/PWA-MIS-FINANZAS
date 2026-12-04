@@ -87,6 +87,17 @@ $block$ $$, '23503', null, 'a card with a benefit and no movements cannot be del
 select is((select count(*) from public.personal_benefits where merchant_name = 'Legacy call'), 1::bigint,
   'a rejected card deletion preserves its benefit');
 
+savepoint confirmed_card_delete;
+select is(public.delete_personal_credit_card('30000000-0000-4000-8000-000000000001'),
+  (select count(*)::integer from public.personal_benefits where account_id = '30000000-0000-4000-8000-000000000001'),
+  'preview counts every benefit before deleting');
+select is(public.delete_personal_credit_card('30000000-0000-4000-8000-000000000001',
+  (select count(*)::integer from public.personal_benefits where account_id = '30000000-0000-4000-8000-000000000001')),
+  null::integer, 'confirmed deletion removes a card with benefits and no movements');
+select is((select count(*) from public.accounts where id = '30000000-0000-4000-8000-000000000001'),
+  0::bigint, 'the confirmed card is gone');
+rollback to savepoint confirmed_card_delete;
+
 select lives_ok($$select public.create_personal_benefit(
   p_account_id => '30000000-0000-4000-8000-000000000001', p_merchant_name => 'Atomic save',
   p_aliases => '{}', p_weekdays => array[2]::smallint[], p_valid_from => '2026-12-01', p_valid_until => '2026-12-31',
@@ -185,15 +196,15 @@ from (values
   ('set_personal_benefit_payment_methods(uuid,text[])'::regprocedure),
   ('get_personal_ledger(integer)'::regprocedure),
   ('duplicate_personal_benefit(uuid,date,date)'::regprocedure),
-  (to_regprocedure('public.create_personal_benefit(uuid,text,text[],smallint[],date,date,integer,numeric,text,text,text,text,text,text[])')),
-  (to_regprocedure('public.update_personal_benefit(uuid,uuid,text,text[],smallint[],date,date,integer,numeric,text,text,text,text,text,text[])'))
+  (to_regprocedure('public.create_personal_benefit(uuid,text,text[],smallint[],date,date,integer,numeric,text,text,text,text,text,text[],text)')),
+  (to_regprocedure('public.update_personal_benefit(uuid,uuid,text,text[],smallint[],date,date,integer,numeric,text,text,text,text,text,text[],text)'))
 ) as rpc(signature);
 
 select ok(not has_function_privilege('service_role', signature, 'EXECUTE'),
   coalesce(signature::text, 'missing benefit RPC') || ' grants execute only to authenticated')
 from (values
-  (to_regprocedure('public.create_personal_benefit(uuid,text,text[],smallint[],date,date,integer,numeric,text,text,text,text,text,text[])')),
-  (to_regprocedure('public.update_personal_benefit(uuid,uuid,text,text[],smallint[],date,date,integer,numeric,text,text,text,text,text,text[])'))
+  (to_regprocedure('public.create_personal_benefit(uuid,text,text[],smallint[],date,date,integer,numeric,text,text,text,text,text,text[],text)')),
+  (to_regprocedure('public.update_personal_benefit(uuid,uuid,text,text[],smallint[],date,date,integer,numeric,text,text,text,text,text,text[],text)'))
 ) as rpc(signature);
 
 set local role anon;
