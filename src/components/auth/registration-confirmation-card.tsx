@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SiteCredit } from "@/components/ui/site-credit";
 
 type RegistrationConfirmationStatus = "success" | "error";
 
@@ -31,6 +32,6 @@ export function RegistrationConfirmationCard({ status }: RegistrationConfirmatio
           {actionLabel}
         </Link>
       </section>
-    </main>
+    <SiteCredit className="mt-16" /></main>
   );
 }

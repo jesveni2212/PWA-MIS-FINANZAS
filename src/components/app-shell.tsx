@@ -9,6 +9,7 @@ import { useOptionalPersonalFinance } from "@/components/finance/personal-financ
 import { MobileMenu } from "@/components/mobile-menu";
 import { NavigationLink } from "@/components/navigation-link";
 import { ProfileAvatar } from "@/components/ui/profile-avatar";
+import { SiteCredit } from "@/components/ui/site-credit";
 import { getGreetingLabel } from "@/lib/auth/greeting";
 import { isNavigationItemActive } from "@/lib/navigation";
 import { site } from "@/lib/site";
@@ -144,9 +145,11 @@ export function AppShell({ children, displayName, avatarPath = null, userId }: A
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl px-5 py-8 pb-[max(2.5rem,env(safe-area-inset-bottom))] sm:px-8 lg:px-12 lg:py-12">
+      <main className="mx-auto w-full max-w-6xl px-5 py-8 sm:px-8 lg:px-12 lg:py-12">
         {children}
       </main>
+
+      <SiteCredit className="pb-[max(1.5rem,env(safe-area-inset-bottom))]" />
 
       <nav
         aria-label="Navegación principal"
